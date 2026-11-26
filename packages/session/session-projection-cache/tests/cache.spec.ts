@@ -419,6 +419,20 @@ describe('SessionProjectionCache write policy', () => {
     await expect(ctx.sessionProjectionCache.write(clean)).rejects.toThrow('not losslessly JSON-serializable')
   })
 
+  it('removes the checkpoint after the final detach write', async () => {
+    const { ctx, root } = await harness()
+    const id = SessionId('remove-checkpoint')
+    const { session, owner } = await ownedSession(ctx, id)
+    mark(session, ['private history'])
+    await ctx.sessionProjectionCache.write(session)
+    expect(await storedRecord(root, id)).toBeDefined()
+
+    await owner.dispose()
+    await ctx.sessionProjectionCache.remove(id)
+    expect(await storedRecord(root, id)).toBeUndefined()
+    expect(ctx.sessionProjectionCache.cachedSnapshot(session.header)).toBeUndefined()
+  })
+
   it('plugin disposal clears armed interval timers and leaves cleaned sessions alone', async () => {
     vi.useFakeTimers()
     const { ctx, root, fiber } = await harness({ config: { writeEveryEvents: 100, writeIntervalMs: 5000 } })
