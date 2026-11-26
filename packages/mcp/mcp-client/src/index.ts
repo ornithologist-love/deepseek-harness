@@ -106,10 +106,10 @@ export interface StdioConfig {
   reconnect?: ReconnectConfig
 }
 
-/** Config for connecting to an MCP server over Streamable HTTP (SSE). */
-export interface StreamableHttpConfig {
-  /** Selects Streamable HTTP transport. */
-  transport: 'streamable-http'
+/** Config for connecting to a remote MCP server over HTTP. */
+export interface RemoteConfig {
+  /** Selects Streamable HTTP or the legacy SSE transport. */
+  transport: 'streamable-http' | 'sse'
   /**
    * Stable local namespace for this server's model-facing tool names
    * (`mcp__<serverName>__<rawName>`). Must match `[A-Za-z0-9_-]{1,32}` and be
@@ -120,6 +120,8 @@ export interface StreamableHttpConfig {
   url: string
   /** Additional headers attached to MCP requests. */
   headers: Record<string, string>
+  /** Reject HTTP redirects for Streamable HTTP. Legacy SSE always rejects redirects. */
+  restrictRedirects?: boolean
   /** Timeout per tool call or resource request in milliseconds. */
   toolCallTimeoutMs: number
   /** Raw tool names and model-facing descriptions. When set, publish only these tools and omit server instructions. */
@@ -138,14 +140,16 @@ export interface StreamableHttpConfig {
   reconnect?: ReconnectConfig
 }
 
-/** Configuration for one stdio or Streamable HTTP MCP server. */
-export type Config = StdioConfig | StreamableHttpConfig
+export type StreamableHttpConfig = RemoteConfig & { transport: 'streamable-http' }
+
+/** Configuration for one MCP server. */
+export type Config = StdioConfig | RemoteConfig
 
 type StdioConfigInput = Omit<StdioConfig, 'args' | 'env' | 'cwd' | 'toolCallTimeoutMs' | 'startupTimeoutMs' | 'failOnStartupError' | 'closeTimeoutMs' | 'expandTemplates'>
   & Partial<Pick<StdioConfig, 'args' | 'env' | 'cwd' | 'toolCallTimeoutMs' | 'startupTimeoutMs' | 'failOnStartupError' | 'closeTimeoutMs' | 'expandTemplates'>>
-type StreamableHttpConfigInput = Omit<StreamableHttpConfig, 'headers' | 'toolCallTimeoutMs' | 'startupTimeoutMs' | 'failOnStartupError' | 'closeTimeoutMs' | 'expandTemplates'>
-  & Partial<Pick<StreamableHttpConfig, 'headers' | 'toolCallTimeoutMs' | 'startupTimeoutMs' | 'failOnStartupError' | 'closeTimeoutMs' | 'expandTemplates'>>
-type ConfigInput = StdioConfigInput | StreamableHttpConfigInput
+type RemoteConfigInput = Omit<RemoteConfig, 'headers' | 'toolCallTimeoutMs' | 'startupTimeoutMs' | 'failOnStartupError' | 'closeTimeoutMs' | 'expandTemplates'>
+  & Partial<Pick<RemoteConfig, 'headers' | 'toolCallTimeoutMs' | 'startupTimeoutMs' | 'failOnStartupError' | 'closeTimeoutMs' | 'expandTemplates'>>
+type ConfigInput = StdioConfigInput | RemoteConfigInput
 
 /**
  * Reconnect-policy section schema, exported so a manager composing mcp-client
@@ -181,10 +185,11 @@ export const Config = z.union([
     reconnect: ReconnectSchema,
   }),
   z.object({
-    transport: z.const('streamable-http'),
+    transport: z.union([z.const('streamable-http'), z.const('sse')]),
     serverName: z.string().required().pattern(SERVER_NAME_PATTERN),
     url: z.string().required(),
     headers: z.dict(String).default({}),
+    restrictRedirects: z.boolean().default(false),
     toolCallTimeoutMs: z.number().default(DEFAULT_TOOL_CALL_TIMEOUT_MS),
     curatedTools: z.union([z.dict(z.string().required()), z.const(undefined)]),
     startupTimeoutMs: z.number().min(1).max(MAX_TIMER_DELAY_MS),
