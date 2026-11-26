@@ -444,6 +444,28 @@ export class WorkspaceRegistry extends Service {
     })
   }
 
+  /** Remove an archived session through its owner, then retire its membership and archive marker. */
+  deleteArchivedSession(sessionId: SessionId, remove: () => Promise<void>): Promise<void> {
+    return this.enqueueOperation(async () => {
+      const state = this.requireState()
+      if (!state.archivedSessionIds.includes(sessionId)) throw new Error('Only archived sessions can be deleted')
+      const activity = await this.ctx.waterfall(
+        'workspace/session-activity', { sessionId }, () => Promise.resolve([]),
+      )
+      if (activity.length > 0) throw new Error('The archived session still has running activity')
+      await remove()
+      for (const entity of this.entities.values()) await entity.detachSession(sessionId)
+      this.headers.delete(sessionId)
+      this.sessionPaths.delete(sessionId)
+      this.missingSessionPaths.delete(sessionId)
+      this.invalidSessionPaths.delete(sessionId)
+      await this.setState({
+        ...state,
+        archivedSessionIds: state.archivedSessionIds.filter(id => id !== sessionId),
+      })
+    })
+  }
+
   /**
    * The registry-global pin set: sessions surfaced ahead of every unpinned
    * session on grouping surfaces. Pinning never touches workspace accounting.

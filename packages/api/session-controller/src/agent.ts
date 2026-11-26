@@ -3,7 +3,7 @@
 import { randomUUID } from 'node:crypto'
 import { mkdir } from 'node:fs/promises'
 import type { Context } from '@deepseek-ai/cordis'
-import type { Agent, AgentOptions, AgentSetup } from '@deepseek-ai/dsh-agent'
+import type { Agent, AgentHandle, AgentOptions, AgentSetup } from '@deepseek-ai/dsh-agent'
 import type {} from '@deepseek-ai/dsh-agent-default-model'
 import { installModelSelection } from '@deepseek-ai/dsh-agent'
 import type {} from '@deepseek-ai/dsh-agent-preset-registry'
@@ -118,6 +118,7 @@ export function apiSessionSubagentOwnershipError(sessionId: SessionId): ApiSessi
 export class ApiSessionAgentController {
   private readonly resumes = new Map<SessionId, Promise<Agent>>()
   private readonly claims = new Map<SessionId, Promise<void>>()
+  private readonly handles = new Map<SessionId, AgentHandle>()
   private readonly imageAdmissionChains = new WeakMap<Agent, Promise<void>>()
 
   /**
@@ -131,6 +132,9 @@ export class ApiSessionAgentController {
    */
   initialize(): void {
     const ctx = this.ctx
+    ctx.on('agent/disposed', ({ agent }) => {
+      if (this.handles.get(agent.id)?.agent === agent) this.handles.delete(agent.id)
+    })
     // Deferred hosts route Typert only to executing Agents; activation stays with execution.
     const lookup = async (sessionId: SessionId): Promise<ApiSessionAgentResult> => {
       if (this.configurations) return this.liveAgent(sessionId) ?? { error: new RemoteError('session/not-found', 'Agent is not executing', { sessionId }) }
@@ -151,6 +155,24 @@ export class ApiSessionAgentController {
       if ('error' in found) throw found.error
       return found.agent.ctx
     })
+  }
+
+  /** Release this controller's idle agent while holding the archived-session admission. */
+  async closeArchivedAgent(sessionId: SessionId): Promise<void> {
+    const live = this.ctx.agents.get(sessionId)
+    const handle = this.handles.get(sessionId)
+    if (live !== undefined) {
+      if (live.status === 'running' || handle?.agent !== live) {
+        throw new Error('The archived session is still in use')
+      }
+      await handle.dispose()
+    }
+    if (this.ctx.sessions.get(sessionId) !== undefined) throw new Error('The archived session is still open')
+  }
+
+  private retain(handle: AgentHandle): Agent {
+    this.handles.set(handle.agent.id, handle)
+    return handle.agent
   }
 
   /**
@@ -317,9 +339,9 @@ export class ApiSessionAgentController {
       if (record?.draft) {
         await mkdir(record.cwd, { recursive: true })
         const composition = await this.composeAgent(record.agentPreset)
-        agent = (await this.ctx.agents.create({ sessionId, agentOptions: this.agentOptions(), seed: record.events ?? [],
+        agent = this.retain(await this.ctx.agents.create({ sessionId, agentOptions: this.agentOptions(), seed: record.events ?? [],
           meta: { cwd: record.cwd, ...(composition.agentPreset ? { agentPreset: composition.agentPreset } : {}) },
-          setup: composition.setup })).agent
+          setup: composition.setup }))
       } else agent = await this.resume(sessionId)
     }
     if (hasApiSessionSubagentOwner(agent.session)) throw new ApiSessionSubagentOwnership(sessionId)
@@ -348,11 +370,11 @@ export class ApiSessionAgentController {
     if (published !== undefined && hasApiSessionSubagentOwner(published)) {
       throw new ApiSessionSubagentOwnership(sessionId)
     }
-    return (await this.ctx.agents.resume({
+    return this.retain(await this.ctx.agents.resume({
       resumeSessionId: sessionId,
       agentOptions: this.agentOptions(),
       setup: composition.setup,
-    })).agent
+    }))
   }
 
   private async inOrder<Value>(sessionId: SessionId, operation: () => Promise<Value>): Promise<Value> {
@@ -402,11 +424,11 @@ export class ApiSessionAgentController {
     if (!reusable) return this.createMinted(request.cwd, composition)
     this.assertPresetApplicable(sessionId, request.agentPreset)
     try {
-      return (await this.ctx.agents.resume({
+      return this.retain(await this.ctx.agents.resume({
         resumeSessionId: sessionId,
         agentOptions: this.agentOptions(),
         setup: this.reuseSetup(composition),
-      })).agent
+      }))
     } catch (error: unknown) {
       if (error instanceof ApiSessionStartedSinceObserved) return this.createMinted(request.cwd, composition)
       if (!(error instanceof Error) || error.name !== 'SessionAlreadyOwnedError') throw error
@@ -477,7 +499,7 @@ export class ApiSessionAgentController {
     } catch (error: unknown) {
       throw new Error(`failed to ensure project directory "${cwd}": ${String(error)}`, { cause: error })
     }
-    return (await this.ctx.agents.create({
+    return this.retain(await this.ctx.agents.create({
       sessionId,
       agentOptions: this.agentOptions(),
       meta: {
@@ -485,7 +507,7 @@ export class ApiSessionAgentController {
         ...(composition.agentPreset === undefined ? {} : { agentPreset: composition.agentPreset }),
       },
       setup: composition.setup,
-    })).agent
+    }))
   }
 
   private agentOptions(): AgentOptions {

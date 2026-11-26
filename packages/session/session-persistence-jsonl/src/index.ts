@@ -14,8 +14,8 @@ import {
   sessionFormatCatalog,
 } from '@deepseek-ai/dsh-session-format-catalog'
 import { readdirSync, type Dirent } from 'node:fs'
-import { open, mkdir, readdir, realpath, link, rm, stat, truncate } from 'node:fs/promises'
-import { dirname, join, resolve } from 'node:path'
+import { open, mkdir, readdir, realpath, link, lstat, rm, stat, truncate, unlink } from 'node:fs/promises'
+import { basename, dirname, join, relative, resolve } from 'node:path'
 import { performance } from 'node:perf_hooks'
 import { scheduler } from 'node:timers/promises'
 import { createHash, randomBytes } from 'node:crypto'
@@ -33,7 +33,7 @@ import {
   type SessionPersistenceRevision as PersistenceRevision,
 } from '@deepseek-ai/dsh-session-persistence'
 import { JsonlBackendTracker, JsonlSessionHandle, type StorageHandleState } from './storage.ts'
-import { SessionWriteLease } from './lease.ts'
+import { LEASE_FILENAME, SessionWriteLease } from './lease.ts'
 import { SESSION_FORMAT_VERSION, SessionId as makeSessionId, SessionLogOffset } from '@deepseek-ai/dsh-session'
 import type { SessionEvent, SessionId, SessionHeader, SessionLogOffset as SessionLogOffsetType } from '@deepseek-ai/dsh-session'
 import {
@@ -461,6 +461,49 @@ class JsonlSessionPersistence extends SessionPersistence {
         throw new AggregateError([failure, releaseFailure], `session "${id}": write open failed and its lock release failed`)
       }
       throw failure
+    }
+  }
+
+  /** @inheritdoc */
+  override readonly delete = async (id: SessionId, beforeDelete?: () => Promise<void>): Promise<boolean> => {
+    await this.ensureRootEncoding()
+    this.tracker.claimWrite(id)
+    let lease: SessionWriteLease | undefined
+    try {
+      const selected = await this.findLog(id)
+      if (selected === undefined) return false
+      const dir = dirname(selected.sourcePath)
+      const canonicalDir = await realpath(dir)
+      if (canonicalDir !== join(await realpath(this.root), relative(this.root, dir))) {
+        throw new Error(`session "${id}": refusing to delete a redirected storage directory`)
+      }
+      lease = await this.acquireLease(id, undefined, dir)
+      const latest = await this.resolveGenerationInDirectory(dir)
+      if (latest === undefined) return false
+      if (!(await lstat(latest.sourcePath)).isFile()
+        || await this.readGenerationHeader(latest, id) === undefined) {
+        throw new Error(`session "${id}": cannot verify the stored log to delete`)
+      }
+      await beforeDelete?.()
+      const current = basename(latest.sourcePath)
+      for (const name of await readdir(dir)) {
+        // Keep the lock inode and remove the selected generation last, so a
+        // failed cleanup cannot make an older generation become authoritative.
+        if (name === LEASE_FILENAME || name === current) continue
+        await rm(join(dir, name), { recursive: true, force: true })
+      }
+      if (process.platform !== 'win32') await this.syncDirPosix(dir)
+      await unlink(latest.sourcePath)
+      this.coldLogMemo.delete(id)
+      this.migrationPreparations.delete(id)
+      if (process.platform !== 'win32') await this.syncDirPosix(dir)
+      return true
+    } finally {
+      try {
+        await lease?.release()
+      } finally {
+        this.tracker.releaseClaim(id)
+      }
     }
   }
 

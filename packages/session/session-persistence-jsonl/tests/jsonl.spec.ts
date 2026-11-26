@@ -724,6 +724,55 @@ describe('JsonlSessionPersistence: immutable format generations', () => {
 
   afterEach(async () => { await ctx.fiber.dispose() })
 
+  it('permanently removes every artifact owned by the selected session', async () => {
+    const persistence = ctx.sessionPersistence
+    const removed = meta('removed-session', '/work')
+    const retained = meta('retained-session', '/work')
+    for (const header of [removed, retained]) {
+      const handle = await persistence.create(header)
+      await handle.flush()
+      await handle.close()
+    }
+    const older = generationLogPath(root, removed.cwd, removed.id, SESSION_FORMAT_VERSION - 1, 'none')
+    const artifacts = join(dirname(older), 'artifacts')
+    await mkdir(artifacts)
+    await writeFile(older, 'old generation')
+    await writeFile(join(artifacts, 'notes.txt'), 'private output')
+
+    expect(await persistence.delete?.(removed.id)).toBe(true)
+    expect(await persistence.stat(removed.id)).toBeUndefined()
+    expect(await persistence.delete?.(removed.id)).toBe(false)
+    expect((await persistence.list()).map(item => item.header.id)).toEqual([retained.id])
+    await expect(stat(older)).rejects.toMatchObject({ code: 'ENOENT' })
+    await expect(stat(artifacts)).rejects.toMatchObject({ code: 'ENOENT' })
+    await expect(stat(rawLogPath(root, removed.cwd, removed.id))).rejects.toMatchObject({ code: 'ENOENT' })
+  })
+
+  it('holds the session write lease for prerequisite cleanup and leaves the log on failure', async () => {
+    const header = meta('leased-session', '/work')
+    const handle = await ctx.sessionPersistence.create(header)
+    await handle.flush()
+    const other = new Context()
+    liveContexts.push(other)
+    await other.plugin(JsonlSessionPersistence, { root, compression: 'none' })
+    const cleanup = vi.fn(async () => {
+      await expect(ctx.sessionPersistence.open(header.id, 'write'))
+        .rejects.toMatchObject({ name: 'SessionAlreadyOwnedError' })
+      throw new Error('cleanup failed')
+    })
+    try {
+      await expect(other.sessionPersistence.delete?.(header.id, cleanup))
+        .rejects.toMatchObject({ name: 'SessionAlreadyOwnedError' })
+      expect(cleanup).not.toHaveBeenCalled()
+    } finally {
+      await handle.close()
+    }
+
+    await expect(other.sessionPersistence.delete?.(header.id, cleanup)).rejects.toThrow('cleanup failed')
+    expect(await other.sessionPersistence.stat(header.id)).toBeDefined()
+    expect(await other.sessionPersistence.delete?.(header.id)).toBe(true)
+  })
+
   it.each([3, SESSION_FORMAT_VERSION])('shares deeply frozen opaque JSON from format v%s', async (version) => {
     type NestedValue = {
       values: [null, boolean, number, string, unknown[]]

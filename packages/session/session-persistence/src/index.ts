@@ -174,6 +174,16 @@ export abstract class SessionPersistence extends Service {
   abstract open(id: SessionId, access: SessionAccess, options?: SessionPersistenceOpenOptions): Promise<SessionHandle>
 
   /**
+   * Permanently remove one stored session on backends that support deletion.
+   * @param id - the stored session to remove.
+   * @param beforeDelete - optional cleanup after acquiring write ownership and
+   * validating the artifact. If it rejects, storage is left intact.
+   * @returns true if deleted, false when no stored session exists.
+   * @throws {SessionAlreadyOwnedError} when another writer owns the session.
+   */
+  declare readonly delete?: (id: SessionId, beforeDelete?: () => Promise<void>) => Promise<boolean>
+
+  /**
    * Flush every active write handle owned by this service instance in one
    * durability barrier: each handle's routed live events drain durably and
    * its session materializes, exactly as that handle's own

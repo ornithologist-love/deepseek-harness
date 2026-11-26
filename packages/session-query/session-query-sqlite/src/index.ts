@@ -5,6 +5,7 @@
  */
 
 import { createHash, randomUUID } from 'node:crypto'
+import { access } from 'node:fs/promises'
 import { SESSION_FORMAT_VERSION, SessionSeq } from '@deepseek-ai/dsh-session'
 import type { DatabaseSync } from 'node:sqlite'
 import { Context, Service, type Fiber } from '@deepseek-ai/cordis'
@@ -324,6 +325,36 @@ export class SqliteSessionQueryEngine extends SessionQueryEngine {
     })
   }
 
+  /** @inheritdoc */
+  override async removeCachedSession(sessionId: SessionId): Promise<void> {
+    await super.removeCachedSession(sessionId)
+    if (this.config.openAt === 'never') return
+    await this._serialized(undefined, async () => {
+      if (this._ready === undefined) {
+        if (this.config.path === ':memory:') return
+        try {
+          await access(this.config.path)
+        } catch (error: unknown) {
+          if ((error as NodeJS.ErrnoException).code === 'ENOENT') return
+          throw error
+        }
+      }
+      await this._ensureReady(undefined)
+      const db = this._requireDb()
+      const persisted = db.prepare('SELECT 1 FROM persisted_sessions WHERE id = ?').get(sessionId) !== undefined
+      const live = db.prepare('SELECT 1 FROM temp.live_sessions WHERE id = ?').get(sessionId) !== undefined
+      if (!persisted && !live) return
+      this._writeTransaction('cached session removal', () => {
+        if (persisted) {
+          this._deleteSession('persisted', sessionId)
+          db.exec('UPDATE search_state SET global_generation = global_generation + 1 WHERE singleton = 1')
+        }
+        if (live) this._deleteSession('live', sessionId)
+      })
+      this._globalGeneration += 1
+    })
+  }
+
   /** Close the database after every accepted operation reaches quiescence. */
   close(): Promise<void> {
     this._closePromise ??= this._close()
@@ -449,10 +480,7 @@ export class SqliteSessionQueryEngine extends SessionQueryEngine {
     })
 
     if (hasWrites) {
-      let began = false
-      try {
-        db.exec('BEGIN IMMEDIATE')
-        began = true
+      this._writeTransaction('reconciliation', () => {
         for (const row of persistentDeletes) this._deleteSession('persisted', row.id as SessionId)
         for (const entry of persistentChanges) {
           /* v8 ignore next -- observation loads every entry whose revision differs */
@@ -466,23 +494,7 @@ export class SqliteSessionQueryEngine extends SessionQueryEngine {
         for (const { entry, generation, persisted } of liveReplacements) {
           this._replaceLiveSession(entry, generation, persisted)
         }
-        db.exec('COMMIT')
-      } catch (error: unknown) {
-        /* v8 ignore next -- a BEGIN failure has no transaction to roll back; the common wrapper still reports it. */
-        if (began) {
-          /* v8 ignore next 5 -- ROLLBACK failure requires a SQLite double fault; the original failure remains actionable. */
-          try {
-            db.exec('ROLLBACK')
-          } catch {
-            // The original SQLite failure remains the actionable cause.
-          }
-        }
-        throw new SessionQueryError(
-          `session-search reconciliation failed: ${errorMessage(error)}`,
-          'SESSION_QUERY_INDEX_FAILED',
-          { cause: error },
-        )
-      }
+      })
     }
 
     if (hasWrites || pointerChanged) this._globalGeneration += 1
@@ -566,6 +578,32 @@ export class SqliteSessionQueryEngine extends SessionQueryEngine {
       'SELECT global_generation FROM search_state WHERE singleton = 1',
     ).get() as { global_generation: number }
     return row.global_generation
+  }
+
+  private _writeTransaction(description: string, operation: () => void): void {
+    const db = this._requireDb()
+    let began = false
+    try {
+      db.exec('BEGIN IMMEDIATE')
+      began = true
+      operation()
+      db.exec('COMMIT')
+    } catch (error: unknown) {
+      /* v8 ignore next -- a BEGIN failure has no transaction to roll back. */
+      if (began) {
+        /* v8 ignore next 5 -- a second SQLite fault must preserve the original failure. */
+        try {
+          db.exec('ROLLBACK')
+        } catch {
+          // The original SQLite failure remains the actionable cause.
+        }
+      }
+      throw new SessionQueryError(
+        `session-search ${description} failed: ${errorMessage(error)}`,
+        'SESSION_QUERY_INDEX_FAILED',
+        { cause: error },
+      )
+    }
   }
 
   private _deleteSession(source: 'persisted' | 'live', id: SessionId): void {

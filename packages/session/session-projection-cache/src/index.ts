@@ -109,6 +109,7 @@ export class SessionProjectionCache extends Service {
 
   private table?: KvTable<SessionId, CheckpointRecord>
   private readonly dirty = new Map<Session, DirtyState>()
+  private readonly pendingWrites = new Map<SessionId, Set<Promise<void>>>()
 
   constructor(ctx: Context, public config: Config) {
     super(ctx, 'sessionProjectionCache')
@@ -264,12 +265,30 @@ export class SessionProjectionCache extends Service {
     // from events no stored log contains). At detach the store entry is
     // already gone; persistence's own retirement drain covers that path and
     // any residual overreach is caught by the cold read's anchored floor.
-    if (this.ctx.sessions.get(session.id) === session) await this.ctx.sessions.flush(session)
-    await this.put(
-      session.id,
-      identityOf(session.header, session.inheritedEventCount),
-      rows,
-    )
+    const write = (async () => {
+      if (this.ctx.sessions.get(session.id) === session) await this.ctx.sessions.flush(session)
+      await this.put(session.id, identityOf(session.header, session.inheritedEventCount), rows)
+    })()
+    const pending = this.pendingWrites.get(session.id) ?? new Set()
+    this.pendingWrites.set(session.id, pending)
+    pending.add(write)
+    try {
+      await write
+    } finally {
+      pending.delete(write)
+      if (pending.size === 0) this.pendingWrites.delete(session.id)
+    }
+  }
+
+  /**
+   * Durably discard the checkpoint of a detached session.
+   * @param id - the session whose admission is closed by the caller.
+   * @returns resolution after in-flight checkpoints and the removal have settled.
+   */
+  async remove(id: SessionId): Promise<void> {
+    const pending = this.pendingWrites.get(id)
+    if (pending !== undefined) await Promise.allSettled(pending)
+    await this.requireTable().delete(id)
   }
 
   /**

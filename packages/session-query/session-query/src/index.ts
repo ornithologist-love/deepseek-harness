@@ -145,6 +145,15 @@ export abstract class SessionQueryEngine extends Service {
   }
 
   /**
+   * Remove derived query data once the authoritative session has been deleted.
+   * @param sessionId - the deleted session.
+   * @returns resolution after the query cache discards its copy.
+   */
+  async removeCachedSession(sessionId: SessionId): Promise<void> {
+    this._observations.discard(sessionId)
+  }
+
+  /**
    * Inspect domain-owned state without attaching or resuming a cold Session.
    * The getter runs synchronously after preparation and must not mutate or retain the Session.
    * @param sessionId - logical Session identity.

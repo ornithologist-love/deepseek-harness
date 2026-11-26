@@ -374,6 +374,23 @@ export class SessionController extends TypertRemoteService {
     return this.agents.resolveAgent(sessionId)
   }
 
+  /** Permanently remove native history for the authenticated host's archive manager. */
+  async deleteArchivedSession(sessionId: SessionId): Promise<void> {
+    const persistence = this.ctx.get('sessionPersistence')
+    const removeHistory = persistence?.delete?.bind(persistence)
+    if (!removeHistory) throw new Error('This session storage backend does not support deletion')
+    const configurations = this.configurations
+    const remove = () => this.ctx.workspaceRegistry.deleteArchivedSession(sessionId, async () => {
+      await this.agents.closeArchivedAgent(sessionId)
+      const removeConfiguration = async () => { await configurations?.remove(sessionId) }
+      if (!await removeHistory(sessionId, removeConfiguration)) await removeConfiguration()
+      await this.ctx.get('sessionProjectionCache')?.remove(sessionId)
+      await this.ctx.sessionQuery.removeCachedSession(sessionId)
+      this.ctx.emit('api-session/removed', sessionId)
+    })
+    await (configurations ? configurations.run(sessionId, remove) : remove())
+  }
+
   /**
    * Observe a live draft, or read a history cut without activating an Agent.
    * @param sessionId - Session identity.

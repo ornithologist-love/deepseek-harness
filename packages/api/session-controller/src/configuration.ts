@@ -89,6 +89,15 @@ export class SessionConfigurations {
     return pending
   }
 
+  /** Remove choices inside run(), before the corresponding log disappears. */
+  async remove(id: SessionId): Promise<void> {
+    if (!this.records.has(id)) return
+    await unlink(join(this.directory, id + '.json')).catch((error: NodeJS.ErrnoException) => {
+      if (error.code !== 'ENOENT') throw error
+    })
+    this.records.delete(id)
+  }
+
   /** Call inside run(). @param value - validated choices. */
   async save(value: SessionConfiguration): Promise<void> {
     const previous = this.records.get(value.sessionId)

@@ -88,6 +88,11 @@ export class SessionObservationReader {
     private readonly cacheCapacity: number = SESSION_QUERY_DEFAULT_PREPARED_SESSION_CACHE_SIZE,
   ) {}
 
+  /** Release the cache's reference to a deleted session. */
+  discard(sessionId: SessionId): void {
+    this.cache.delete(sessionId)
+  }
+
   /**
    * Read domain-owned state from a live or prepared Session without publishing it.
    * The callback runs synchronously at a fresh cut and must not mutate or retain the Session.

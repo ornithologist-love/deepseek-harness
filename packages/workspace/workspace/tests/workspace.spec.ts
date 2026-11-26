@@ -1109,6 +1109,40 @@ describe('workspace mutation and status', () => {
 })
 
 describe('registry-global session archive', () => {
+  it('deletes only archived sessions and serializes deletion with restoration', async () => {
+    const dir = await makeDir('archive-delete')
+    const kept = header('kept', dir)
+    const removed = header('removed', dir)
+    const result = await harness({ sessions: [kept, removed] })
+    const id = removed.id
+    const workspace = result.registry.list()[0]!
+    const entered = Promise.withResolvers<undefined>()
+    const finish = Promise.withResolvers<undefined>()
+    const remove = vi.fn(async () => {
+      entered.resolve(undefined)
+      await finish.promise
+      result.setSessions([kept])
+    })
+    await expect(result.registry.deleteArchivedSession(id, remove)).rejects.toThrow(/Only archived/)
+    expect(remove).not.toHaveBeenCalled()
+
+    await result.registry.archiveSession(id)
+    await expect(result.registry.deleteArchivedSession(id, () => Promise.reject(new Error('unavailable'))))
+      .rejects.toThrow('unavailable')
+    expect(result.registry.archivedSessionIds).toEqual([id])
+    expect(workspace.sessionIds).toContain(id)
+
+    const deletion = result.registry.deleteArchivedSession(id, remove)
+    await entered.promise
+    const restore = result.registry.unarchiveSession(id)
+    expect(result.registry.archivedSessionIds).toEqual([id])
+    finish.resolve(undefined)
+    await Promise.all([deletion, restore])
+    expect(storedState(result.pool).archivedSessionIds).toEqual([])
+    expect(workspace.sessionIds).toEqual([kept.id])
+    expect(await result.registry.sessionKnown(id)).toBe(false)
+  })
+
   it('archives durably in order, idempotently skips repeats, and leaves accounting untouched', async () => {
     const dir = await makeDir('archive-home')
     const result = await harness({ sessions: [header('kept', dir, 100), header('gone', dir, 200)] })
