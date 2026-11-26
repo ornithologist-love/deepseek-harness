@@ -23,7 +23,7 @@ import { UNGROUPED_KEY } from '../src/client/tree.ts'
 import { WorkspaceBrowser } from '../src/client/rows/WorkspaceBrowser.tsx'
 import { renderMenuButton } from './menu-button.tsx'
 import rowCss from '../src/client/rows/Rows.module.css'
-import { DEFAULT_WORKSPACE_PRESENTATION } from '../src/client/presentation.ts'
+import { DEFAULT_WORKSPACE_PRESENTATION, type ExternalWorkspaceHostId, type ExternalWorkspaceKey, type WorkspacePresentationSnapshot } from '../src/client/presentation.ts'
 import { zh } from '../src/client/locales.ts'
 
 // Every fixture carries the resource hook the resources plugin merges into GlobalStandardProps.
@@ -173,6 +173,46 @@ function rerender(b: ReturnType<typeof mount>, overrides: Partial<WorkspaceBrows
 }
 
 describe('WorkspaceBrowser', () => {
+  it('folds local and external workspace sections independently from their headings', () => {
+    const host = 'mock-host' as ExternalWorkspaceHostId
+    const setExpanded: NonNullable<WorkspacePresentationSnapshot['machineExpansion']>['setExpanded'] = (id, expanded) => {
+      const current = presentation.getSnapshot()
+      const previous = current.machineExpansion!
+      presentation.set({ ...current, machineExpansion: id === undefined
+        ? { ...previous, local: expanded }
+        : { ...previous, hosts: { ...previous.hosts, [id]: expanded } } })
+    }
+    const presentation = createSnapshotStore<WorkspacePresentationSnapshot>({
+      ...DEFAULT_WORKSPACE_PRESENTATION,
+      machineExpansion: { hosts: { [host]: false }, setExpanded },
+      external: {
+        hosts: [{ id: host, name: 'Mock machine', online: true, canAdd: false }],
+        items: [{
+          key: 'mock-project' as ExternalWorkspaceKey, hostId: host, hostName: 'Mock machine',
+          workspaceId: wid('remote'), title: 'Remote project', path: '/mock/remote', online: true, sessions: [],
+        }],
+        listDirectory: vi.fn(), createDirectory: vi.fn(), addWorkspace: vi.fn(), open: vi.fn(), create: vi.fn(),
+      },
+    })
+    mount({
+      useWorkspacePresentation: bindSnapshotSelector(presentation),
+      useWorkspaces: hook(workspaceState([workspace('local', [], 'Local project')])),
+    })
+
+    expect(screen.queryByText('Local project')).not.toBeNull()
+    expect(screen.queryByText('Remote project')).toBeNull()
+    fireEvent.click(screen.getByText('Mock machine'))
+    expect(screen.getByRole('button', { name: '折叠 Mock machine' }).getAttribute('aria-expanded')).toBe('true')
+    expect(screen.queryByText('Remote project')).not.toBeNull()
+    fireEvent.click(screen.getByText('本地工作区'))
+    expect(screen.queryByText('Local project')).toBeNull()
+    expect(screen.queryByText('Remote project')).not.toBeNull()
+    fireEvent.click(screen.getByText('Mock machine'))
+    fireEvent.click(screen.getByText('本地工作区'))
+    expect(screen.queryByText('Local project')).not.toBeNull()
+    expect(screen.queryByText('Remote project')).toBeNull()
+  })
+
   it.each(['workspace', 'flat', 'ungrouped'] as const)('passes the standard menu factory through the %s list', (mode) => {
     const preferences = createWorkspaceViewStore().create()
     preferences.actions.setGroupBy(mode === 'flat' ? 'flat' : 'workspace')

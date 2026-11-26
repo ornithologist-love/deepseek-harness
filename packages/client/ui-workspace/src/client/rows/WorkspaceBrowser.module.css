@@ -98,7 +98,8 @@
   color: var(--dsw-alias-label-tertiary);
 }
 
-.root:not(.rail) .sectionHeader.searchSpacingMotion {
+.root:not(.rail) .sectionHeader.searchSpacingMotion,
+.machineHeader.searchSpacingMotion {
   transition:
     margin-right 180ms var(--ds-ease-in-out),
     padding-inline 180ms var(--ds-ease-in-out),
@@ -207,7 +208,8 @@
     background-color 180ms var(--ds-ease-in-out);
 }
 
-.root:not(.rail) .sectionHeader:has(.searchExpanded) {
+.root:not(.rail) .sectionHeader:has(.searchExpanded),
+.machineHeader:has(.searchExpanded) {
   margin-right: 0;
   padding-inline: calc(var(--dsh-sidebar-paint-inset) + 1px);
   gap: 0;
@@ -435,15 +437,29 @@
   color: var(--dsw-alias-label-secondary);
 }
 
-.sectionLabel.machineTitle {
-  flex: none;
-  display: inline-flex;
-  max-width: none;
+.machineTitleHidden {
+  display: none;
 }
 
 .machineIcon { display: inline-flex; flex: none; color: var(--dsw-alias-label-tertiary); }
-.machineToggle { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 20px; height: 24px; padding: 0; border: 0; border-radius: var(--dsw-radius-sm); background: transparent; color: inherit; cursor: pointer; }
-.machineToggle[aria-expanded='false'] svg { transform: rotate(-90deg); }
+.machineToggle {
+  display: flex;
+  align-items: center;
+  gap: inherit;
+  width: 100%;
+  min-width: 0;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--dsw-radius-sm);
+  background: transparent;
+  font: inherit;
+  color: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+.machineChevron { display: inline-flex; justify-content: center; flex: none; width: 20px; }
+.machineToggle[aria-expanded='false'] .machineChevron svg { transform: rotate(-90deg); }
 @media (hover: hover) {
   .machineToggle:hover { background: var(--dsw-alias-interactive-bg-hover); color: var(--dsw-alias-label-primary); }
 }
@@ -454,9 +470,6 @@
 
 /* The global row has no search slot to push its label to the start. */
 .globalLabel { margin-right: auto; }
-
-/* The local machine's header follows the global view row instead of opening the region. */
-.root:not(.rail) .localMachineHeader { height: 30px; margin-top: 0; margin-bottom: 2px; }
 
 .machineSearch {
   display: flex;
@@ -764,6 +777,7 @@
   }
 
   .root:not(.rail) .sectionHeader.searchSpacingMotion,
+  .machineHeader.searchSpacingMotion,
   .search,
   .sectionLabel,
   .searchSlot,

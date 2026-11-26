@@ -4,6 +4,7 @@ import {
 } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { WorkspaceBrowserProps } from '../contract/slots.ts'
 import type { ExternalWorkspaceHostId, WorkspacePresentationSnapshot } from '../presentation.ts'
+import { MachineTitle } from './MachineTitle.tsx'
 import { ProjectRowItem, RemoteGlyph, SessionNodeItem } from './Rows.tsx'
 import css from './WorkspaceBrowser.module.css'
 
@@ -66,24 +67,20 @@ export function ExternalGroups({ catalog, t, active, query = '', recent = false,
           if (catalog.hideLocalWorkspaces && hostFilter !== 'all' && hostFilter !== host.id) return null
           const hostQuery = hostQueries[host.id]
           const hostNeedle = needle || (hostQuery ?? '').trim().toLocaleLowerCase()
-          const items = catalog.items.filter(item => item.hostId === host.id
+          const hostExpanded = !!needle || hostQuery !== undefined || machineExpansion?.hosts[host.id] !== false
+          const items = hostExpanded ? catalog.items.filter(item => item.hostId === host.id
             && (item.workspaceId !== undefined || includeUngrouped)
             && (!hostNeedle || `${item.title} ${host.name}`.toLocaleLowerCase().includes(hostNeedle)
-              || item.sessions.some(row => row.title.toLocaleLowerCase().includes(hostNeedle))))
+              || item.sessions.some(row => row.title.toLocaleLowerCase().includes(hostNeedle)))) : []
           if (needle && !items.length) return null
           const closeSearch = () => { setHostQueries(({ [host.id]: _closed, ...rest }) => rest) }
-          const hostExpanded = !!needle || hostQuery !== undefined || machineExpansion?.hosts[host.id] !== false
           return <section key={host.id} className={css.machineSection} aria-label={host.name}>
             <div className={css.machineHeader} data-online={host.online}>
-              <h3 className={css.machineTitle}>
-                {machineExpansion && <button type="button" className={css.machineToggle}
-                  aria-expanded={hostExpanded} aria-label={t(hostExpanded ? 'machine.collapse' : 'machine.expand', { host: host.name })}
-                  onClick={() => { closeSearch(); machineExpansion.setExpanded(host.id, !hostExpanded) }}>
-                  <IconChevronDownOutlineRegular size={14} />
-                </button>}
-                {!host.local && <span className={css.machineIcon}><RemoteGlyph size={16} /></span>}
-                <span className={css.hostName} title={host.name}>{host.name}</span>
-              </h3>
+              <MachineTitle name={host.name} icon={host.local ? undefined : <RemoteGlyph size={16} />} t={t}
+                toggle={machineExpansion && { expanded: hostExpanded, onClick: () => {
+                  if (hostQuery !== undefined) closeSearch()
+                  machineExpansion.setExpanded(host.id, !hostExpanded)
+                } }} />
               {machineTools && <span className={css.machineActions}>
                 <Tooltip label={t('search')} side="bottom" delayMs={500}>
                   <button type="button" className={css.iconButton} aria-label={t('search.sessions.aria')}
@@ -110,7 +107,7 @@ export function ExternalGroups({ catalog, t, active, query = '', recent = false,
                 <IconCloseFillRegular />
               </button>
             </div>}
-            {hostExpanded && items.map((item) => {
+            {items.map((item) => {
               const itemRecent = recent && item.workspaceId === undefined
               const sessions = item.sessions.filter(row => (!row.blank || row.id === catalog.activeSessionId)
                 && (!hostNeedle || `${item.title} ${item.hostName} ${row.title}`.toLocaleLowerCase().includes(hostNeedle)))

@@ -19,7 +19,7 @@ import clsx from 'clsx'
 import { WorkspaceDialogs } from './WorkspaceDialogs.tsx'
 import {
   AnimatedRows, HoverCardGroup, IconArchiveCheckOutlineRegular, IconArchiveOffOutlineRegular, IconArchiveOutlineRegular,
-  IconChevronDownOutlineRegular, IconChevronsUpDownOutlineRegular, IconClockOutlineRegular, IconCloseFillRegular,
+  IconChevronsUpDownOutlineRegular, IconClockOutlineRegular, IconCloseFillRegular,
   IconFlatListOutlineRegular, IconFolderCloseRegular, IconProjectAddOutlineRegular,
   IconQueueOutlineRegular, IconSearchOutlineRegular, IconSlidersTwoOutlineRegular,
   IconWorkspaceTreeOutlineRegular, Menu, Tooltip,
@@ -40,6 +40,7 @@ import {
 } from '../tree.ts'
 import { LocalGlyph, ProjectRowItem, SearchResultItem, SessionNodeItem } from './Rows.tsx'
 import { ExternalGroups } from './ExternalGroups.tsx'
+import { MachineTitle } from './MachineTitle.tsx'
 import { FLAT_SESSION_ORDER_KEY, type SessionGroupBy } from '../stores.ts'
 import { WorkspacePickFlow } from '../WorkspacePicker.tsx'
 import { RemoteWorkspacePicker } from '../RemoteWorkspacePicker.tsx'
@@ -694,7 +695,7 @@ function SessionTree({
         label={t('section.sessions')}
         rowKeys={rowKeys}
         ready={list.phase === 'ready' && workspaceReady && !nativeDragActive}
-        resetKey={JSON.stringify([animationResetKey, watermarkMotionKey])}
+        resetKey={JSON.stringify([animationResetKey, watermarkMotionKey, localExpanded])}
       >
         {localExpanded && groups.length === 0 && (
           <EmptySessions rowState={rowState} onLeaveArchivedOnly={onLeaveArchivedOnly} t={t} />
@@ -771,7 +772,7 @@ function FlatList({
         label={t('section.sessions')}
         rowKeys={!localExpanded ? [] : rows.length === 0 ? ['empty'] : rows.map(row => `session:${row.id}`)}
         ready={list.phase === 'ready' && workspaceReady && drag === null}
-        resetKey={animationResetKey}
+        resetKey={`${animationResetKey}/${String(localExpanded)}`}
       >
         {localExpanded && rows.length === 0 && (
           <EmptySessions rowState={rowState} onLeaveArchivedOnly={onLeaveArchivedOnly} t={t} />
@@ -1309,20 +1310,21 @@ export function WorkspaceBrowser({
           <div className={css.headerActions}>{viewOptions}</div>
         </div>
       )}
-      <div className={clsx(css.sectionHeader, machines && css.localMachineHeader,
+      <div className={clsx(machines ? css.machineHeader : css.sectionHeader,
         wide && searchSpacingMotionEnabled && css.searchSpacingMotion)} data-sidebar-workspace-header="">
-        {wide && (
-          <span className={clsx(css.sectionLabel, css.wide, searchExpanded && css.sectionLabelHidden, machines && css.machineTitle)}>
-            {machines ? <>
-              {presentation.machineExpansion && <button type="button" className={css.machineToggle}
-                aria-expanded={localExpanded} aria-label={t(localExpanded ? 'machine.collapse' : 'machine.expand', { host: t('section.localWorkspaces') })}
-                onClick={() => { setQuery(''); setSearchExpanded(false); presentation.machineExpansion?.setExpanded(undefined, !localExpanded) }}>
-                <IconChevronDownOutlineRegular size={14} />
-              </button>}
-              <span className={css.machineIcon}><LocalGlyph size={16} /></span>{t('section.localWorkspaces')}</>
-              : groupBy === 'flat' ? t('section.sessions') : t('section.workspaces')}
-          </span>
-        )}
+        {machines
+          ? <MachineTitle name={t('section.localWorkspaces')} icon={<LocalGlyph size={16} />} hidden={searchExpanded} t={t}
+            toggle={presentation.machineExpansion && { expanded: localExpanded,
+              onClick: () => {
+                setQuery('')
+                setSearchExpanded(false)
+                presentation.machineExpansion?.setExpanded(undefined, !localExpanded)
+              } }} />
+          : wide && (
+            <span className={clsx(css.sectionLabel, css.wide, searchExpanded && css.sectionLabelHidden)}>
+              {groupBy === 'flat' ? t('section.sessions') : t('section.workspaces')}
+            </span>
+          )}
         {wide && (
           <div className={clsx(css.searchSlot, searchExpanded && css.searchSlotExpanded)}>
             <div
