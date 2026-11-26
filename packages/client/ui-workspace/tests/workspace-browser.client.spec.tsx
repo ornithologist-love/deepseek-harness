@@ -213,6 +213,47 @@ describe('WorkspaceBrowser', () => {
     expect(screen.queryByText('Remote project')).toBeNull()
   })
 
+  it('archives a remote Session on its owning Host and restores it from the archived view', async () => {
+    const host = 'mock-host' as ExternalWorkspaceHostId
+    const sessionId = sid('same-session-id')
+    const setSessionArchived = vi.fn(async (_host: ExternalWorkspaceHostId, _id: SessionId, archived: boolean) => {
+      const current = presentation.getSnapshot()
+      const external = current.external!
+      presentation.set({ ...current, external: { ...external, items: external.items.map(item => ({
+        ...item, sessions: item.sessions.map(row => ({ ...row, archived })),
+      })) } })
+    })
+    const presentation = createSnapshotStore<WorkspacePresentationSnapshot>({
+      ...DEFAULT_WORKSPACE_PRESENTATION,
+      ungrouped: 'recent',
+      external: {
+        hosts: [{ id: host, name: 'Mock host', online: true, canAdd: false, canArchive: true }],
+        items: [{
+          key: 'mock-loose' as ExternalWorkspaceKey, hostId: host, hostName: 'Mock host',
+          title: 'Remote recent', path: '', online: true,
+          sessions: [{ id: sessionId, title: 'Remote session', blank: false, running: false,
+            runningSubagentCount: 0, completed: false, pinned: false, archived: false, updatedAt: 10 }],
+        }],
+        listDirectory: vi.fn(), createDirectory: vi.fn(), addWorkspace: vi.fn(), open: vi.fn(), create: vi.fn(),
+        setSessionArchived,
+      },
+    })
+    const browser = mount({
+      useWorkspacePresentation: bindSnapshotSelector(presentation),
+      useSessions: hook(sessionState([summary(sessionId, 12, { displayTitle: 'Local session' })])),
+    })
+    const section = within(screen.getByRole('region', { name: 'Mock host' }))
+    await act(async () => { fireEvent.click(section.getByRole('button', { name: '归档会话' })) })
+    expect(setSessionArchived).toHaveBeenLastCalledWith(host, sessionId, true)
+    expect(section.queryByText('Remote session')).toBeNull()
+    expect(screen.queryByText('Local session')).not.toBeNull()
+
+    act(() => { browser.store.actions.setArchivedFilter('only') })
+    await act(async () => { fireEvent.click(section.getByRole('button', { name: '取消归档' })) })
+    expect(setSessionArchived).toHaveBeenLastCalledWith(host, sessionId, false)
+    expect(section.queryByText('Remote session')).toBeNull()
+  })
+
   it.each(['workspace', 'flat', 'ungrouped'] as const)('passes the standard menu factory through the %s list', (mode) => {
     const preferences = createWorkspaceViewStore().create()
     preferences.actions.setGroupBy(mode === 'flat' ? 'flat' : 'workspace')

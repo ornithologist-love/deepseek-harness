@@ -10,7 +10,7 @@
  * hover cards are suppressed while their menu is open.
  */
 import { useEffect, useMemo, useRef } from 'react'
-import type { PointerEvent, RefObject } from 'react'
+import type { PointerEvent, ReactNode, RefObject } from 'react'
 import clsx from 'clsx'
 import type { PropsRenderSlots } from '@deepseek-ai/dsh-client-ui-slots'
 import {
@@ -285,8 +285,8 @@ function WorkspaceProjectRow({ workspaceId, ...props }: ProjectRowItemProps & { 
 }
 
 function ProjectRow({
-  recent = false, icon, remoteHost, subtitle, group, containsCurrentDescendant = false, onToggle, drag: offeredDrag, home, newShortcut, t, actions,
-  renderFactorySlot, useContextMenuTarget, useContextMenu,
+  recent = false, icon, remoteHost, subtitle, group, containsCurrentDescendant = false, onToggle, drag: offeredDrag,
+  home, newShortcut, t, actions, renderFactorySlot, useContextMenuTarget, useContextMenu,
 }: Omit<ProjectRowItemProps, 'onCreate'> & { actions: ProjectRowActions }) {
   const { getTriggerProps } = useContextMenu()
   const drag = actions.reorder ? offeredDrag : undefined
@@ -626,7 +626,7 @@ export function SearchResultItem({
  */
 export function SessionNodeItem({
   node, currentId, now, onOpen, onRenameRequest, renderSlot, renderFactorySlot, useContextMenuTarget,
-  useContextMenu, onReveal, drag, flat = false, navigationOnly = false, remoteHost, rowKey, home, useSessionAccess, t,
+  useContextMenu, onReveal, drag, flat = false, navigationOnly = false, externalAction, remoteHost, rowKey, home, useSessionAccess, t,
 }: {
   useContextMenu: WorkspaceBrowserProps['useContextMenu']
   renderFactorySlot: WorkspaceBrowserProps['renderFactorySlot']
@@ -635,6 +635,8 @@ export function SessionNodeItem({
   flat?: boolean
   /** External navigation cannot mutate local Session rows. */
   navigationOnly?: boolean
+  /** An action contributed by the external row's owning Host. */
+  externalAction?: ReactNode
   /** Owning remote machine, shown beside the update time. */
   remoteHost?: string | undefined
   /** Host-scoped identity for external rows whose Session ids may overlap local ones. */
@@ -670,7 +672,7 @@ export function SessionNodeItem({
   const renamable = useSessionAccess(node.id, 'session/rename')
   const reorderable = useSessionAccess(node.id, 'workspace/insertSessionBefore')
   const draggable = drag !== undefined && reorderable && !row.blank && !row.archived
-  const menuOpen = useContextMenuTarget(target => target?.kind === 'session' && target.value.sessionId === node.id)
+  const menuOpen = useContextMenuTarget(target => !navigationOnly && target?.kind === 'session' && target.value.sessionId === node.id)
   const dragPreview = useRowDragPreview(css.dragPreview as string, DRAG_PREVIEW_PROPERTIES)
   const rowRef = useRef<HTMLDivElement>(null)
   const titleRef = useRef<HTMLSpanElement>(null)
@@ -706,7 +708,7 @@ export function SessionNodeItem({
       tabIndex={0}
 
       onClick={() => { onOpen(node.id) }}
-      {...getTriggerProps(row.blank ? undefined : { kind: 'session', value: { sessionId: node.id, displayTitle: row.title } }, { onKeyDown: (event) => {
+      {...getTriggerProps(row.blank || navigationOnly ? undefined : { kind: 'session', value: { sessionId: node.id, displayTitle: row.title } }, { onKeyDown: (event) => {
         if (event.target !== event.currentTarget || (event.key !== 'Enter' && event.key !== ' ')) return
         if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
         event.preventDefault()
@@ -796,16 +798,18 @@ export function SessionNodeItem({
       {/* The strip's clicks stay in the strip: the trigger and every
           row.action entry act without also opening the row, so an entry's
           button needs no propagation handling of its own. */}
-      {!row.blank && !navigationOnly && (
+      {!row.blank && (!navigationOnly || externalAction !== undefined) && (
         <span className={css.rowActions} onClick={(e) => { e.stopPropagation() }}>
-          {renderFactorySlot('contextMenu.button', {
-            target: { kind: 'session', value: { sessionId: node.id, displayTitle: row.title } },
-            label: t('actions.session.aria', { name: title }),
-            className: css.iconButton,
-          })}
-          <span className={css.rowQuickActions}>
-            {renderSlot('sidebar.workspaces.session.row.action', { sessionId: node.id, displayTitle: row.title })}
-          </span>
+          {navigationOnly ? externalAction : <>
+            {renderFactorySlot('contextMenu.button', {
+              target: { kind: 'session', value: { sessionId: node.id, displayTitle: row.title } },
+              label: t('actions.session.aria', { name: title }),
+              className: css.iconButton,
+            })}
+            <span className={css.rowQuickActions}>
+              {renderSlot('sidebar.workspaces.session.row.action', { sessionId: node.id, displayTitle: row.title })}
+            </span>
+          </>}
         </span>
       )}
     </div>

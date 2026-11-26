@@ -31,6 +31,7 @@ export interface ExternalWorkspaceCatalog {
     readonly address?: string
     readonly online: boolean
     readonly canAdd: boolean
+    readonly canArchive?: boolean
     readonly local?: boolean
   }[]
   /** Browse a directory on its owning Host. */
@@ -59,6 +60,8 @@ export interface ExternalWorkspaceCatalog {
   readonly open: (key: ExternalWorkspaceKey, sessionId: SessionId) => void
   /** Create a Session through its owning Host's Workspace. */
   readonly create: (key: ExternalWorkspaceKey) => void
+  /** Change archival on the owning Host using its Session identity. */
+  readonly setSessionArchived?: (hostId: ExternalWorkspaceHostId, sessionId: SessionId, archived: boolean) => Promise<void>
 }
 
 

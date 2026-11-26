@@ -1,11 +1,14 @@
 import { useState } from 'react'
 import {
-  IconChevronDownOutlineRegular, IconCloseFillRegular, IconProjectAddOutlineRegular, IconSearchOutlineRegular, Menu, Tooltip,
+  IconArchiveOutlineRegular, IconChevronDownOutlineRegular, IconCloseFillRegular, IconProjectAddOutlineRegular,
+  IconSearchOutlineRegular, IconUnarchiveOutlineRegular, Menu, Tooltip,
 } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { WorkspaceBrowserProps } from '../contract/slots.ts'
 import type { ExternalWorkspaceHostId, WorkspacePresentationSnapshot } from '../presentation.ts'
+import type { ArchivedFilter } from '../tree.ts'
 import { MachineTitle } from './MachineTitle.tsx'
 import { ProjectRowItem, RemoteGlyph, SessionNodeItem } from './Rows.tsx'
+import rowCss from './Rows.module.css'
 import css from './WorkspaceBrowser.module.css'
 
 /** Row seats an external group borrows from the local browser; external identities never reach local access or menus. */
@@ -14,8 +17,30 @@ type ExternalRowSeats = Pick<WorkspaceBrowserProps, 'useContextMenu' | 'useConte
 /** External rows grant no local action and open no local menu. */
 const denied = (): boolean => false
 
+function ArchiveAction({ archived, change, onError, t }: {
+  archived: boolean
+  change: () => Promise<void>
+  onError: (message: string) => void
+  t: WorkspaceBrowserProps['t']
+}) {
+  const [pending, setPending] = useState(false)
+  const label = t(archived ? 'menu.unarchiveSession' : 'menu.archiveSession')
+  return <Tooltip label={label} side="bottom" align="end" delayMs={500} portal>
+    <button type="button" className={rowCss.iconButton} aria-label={label} disabled={pending}
+      onClick={() => {
+        setPending(true)
+        onError('')
+        void change().catch((error: unknown) => {
+          onError(error instanceof Error ? error.message : String(error))
+        }).finally(() => { setPending(false) })
+      }}>
+      {archived ? <IconUnarchiveOutlineRegular size={14} /> : <IconArchiveOutlineRegular size={14} />}
+    </button>
+  </Tooltip>
+}
+
 /** Native rows, supplied by another Host; identities never enter local controllers. */
-export function ExternalGroups({ catalog, t, active, query = '', recent = false, includeUngrouped = true, onAdd, machineExpansion,
+export function ExternalGroups({ catalog, t, active, query = '', recent = false, archivedFilter = 'default', onAdd, machineExpansion,
   useContextMenu, useContextMenuTarget }: {
     catalog: WorkspacePresentationSnapshot['external']
     t: WorkspaceBrowserProps['t']
@@ -23,8 +48,7 @@ export function ExternalGroups({ catalog, t, active, query = '', recent = false,
     query?: string
     /** Label each machine's loose Sessions as Recent and keep that group expanded. */
     recent?: boolean
-    /** Omit loose Sessions when the parent requests an archived-only view. */
-    includeUngrouped?: boolean
+    archivedFilter?: ArchivedFilter
     /** Add a Workspace on one machine; present only where machine sections sit beside the local section. */
     onAdd?: ((hostId: ExternalWorkspaceHostId) => void) | undefined
     machineExpansion?: WorkspacePresentationSnapshot['machineExpansion']
@@ -35,6 +59,7 @@ export function ExternalGroups({ catalog, t, active, query = '', recent = false,
   const [hostMenuOpen, setHostMenuOpen] = useState(false)
   // Each machine section searches only its own rows; absent means the field is closed.
   const [hostQueries, setHostQueries] = useState<Readonly<Record<string, string>>>({})
+  const [archiveError, setArchiveError] = useState('')
   if (!catalog) return null
   const machineTools = !catalog.hideLocalWorkspaces
   const needle = query.trim().toLocaleLowerCase()
@@ -60,6 +85,7 @@ export function ExternalGroups({ catalog, t, active, query = '', recent = false,
         </button>} />
     </div>}
     {catalog.error && <div role="status">{catalog.error}</div>}
+    {archiveError !== '' && <div role="alert" className={css.searchStatus}>{archiveError}</div>}
     <div className={catalog.hideLocalWorkspaces ? css.hostPanel : undefined}>
       <div className={catalog.hideLocalWorkspaces ? css.list : undefined}
         role={catalog.hideLocalWorkspaces ? 'tree' : 'group'} aria-label={t('section.sessions')}>
@@ -68,8 +94,8 @@ export function ExternalGroups({ catalog, t, active, query = '', recent = false,
           const hostQuery = hostQueries[host.id]
           const hostNeedle = needle || (hostQuery ?? '').trim().toLocaleLowerCase()
           const hostExpanded = !!needle || hostQuery !== undefined || machineExpansion?.hosts[host.id] !== false
+          const setArchived = machineTools && host.online && host.canArchive ? catalog.setSessionArchived : undefined
           const items = hostExpanded ? catalog.items.filter(item => item.hostId === host.id
-            && (item.workspaceId !== undefined || includeUngrouped)
             && (!hostNeedle || `${item.title} ${host.name}`.toLocaleLowerCase().includes(hostNeedle)
               || item.sessions.some(row => row.title.toLocaleLowerCase().includes(hostNeedle)))) : []
           if (needle && !items.length) return null
@@ -110,7 +136,9 @@ export function ExternalGroups({ catalog, t, active, query = '', recent = false,
             {items.map((item) => {
               const itemRecent = recent && item.workspaceId === undefined
               const sessions = item.sessions.filter(row => (!row.blank || row.id === catalog.activeSessionId)
+                && (archivedFilter === 'show' || row.archived === (archivedFilter === 'only'))
                 && (!hostNeedle || `${item.title} ${item.hostName} ${row.title}`.toLocaleLowerCase().includes(hostNeedle)))
+              if (sessions.length === 0 && (archivedFilter === 'only' || item.workspaceId === undefined)) return null
               if (itemRecent) sessions.sort((a, b) => b.updatedAt - a.updatedAt)
               const selected = active && catalog.activeKey === item.key
               const expanded = itemRecent || !!hostNeedle || collapsed[item.key] !== true
@@ -131,8 +159,11 @@ export function ExternalGroups({ catalog, t, active, query = '', recent = false,
                 </details>}
                 {expanded && sessions.map(node => <SessionNodeItem key={node.id} node={node} flat={itemRecent}
                   currentId={selected ? catalog.activeSessionId : undefined}
-                  now={Date.now()} onOpen={(id) => { catalog.open(item.key, id) }} onRenameRequest={() => {}}
+                  now={Date.now()} onOpen={(id) => { if (!node.archived) catalog.open(item.key, id) }} onRenameRequest={() => {}}
                   remoteHost={host.local ? undefined : host.name} rowKey={`external:${host.id}:session:${node.id}`}
+                  externalAction={setArchived !== undefined
+                    ? <ArchiveAction archived={node.archived} t={t} onError={setArchiveError}
+                      change={() => setArchived(host.id, node.id, !node.archived)} /> : undefined}
                   navigationOnly renderSlot={() => null} renderFactorySlot={() => null} t={t}
                   {...seats} useSessionAccess={denied} />)}
                 {!item.online && <div role="status"

@@ -702,7 +702,7 @@ function SessionTree({
         )}
         {groupRows}
         <ExternalGroups catalog={presentation.external} active={panelActive} recent={recent}
-          includeUngrouped={rowState.archivedFilter !== 'only'} onAdd={onAddRemote}
+          archivedFilter={rowState.archivedFilter} onAdd={onAddRemote}
           machineExpansion={presentation.machineExpansion} t={t}
           useContextMenu={useContextMenu} useContextMenuTarget={useContextMenuTarget} />
         {/* Local Recent Sessions remain separate from the machine sections. */}
@@ -823,6 +823,7 @@ function FlatList({
           )
         })}
         <ExternalGroups catalog={external} active={panelActive} onAdd={onAddRemote} machineExpansion={machineExpansion} t={t}
+          archivedFilter={rowState.archivedFilter}
           useContextMenu={useContextMenu} useContextMenuTarget={useContextMenuTarget} />
       </AnimatedRows>
     </HoverCardGroup>
@@ -934,7 +935,7 @@ function SearchResults({
         )}
       </div>
       <ExternalGroups catalog={external} active={panelActive} query={onAddRemote === undefined ? query : ''}
-        onAdd={onAddRemote} machineExpansion={machineExpansion} t={t}
+        archivedFilter={archivedFilter} onAdd={onAddRemote} machineExpansion={machineExpansion} t={t}
         useContextMenu={useContextMenu} useContextMenuTarget={useContextMenuTarget} />
     </div>
   )
