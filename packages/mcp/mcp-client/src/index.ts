@@ -90,6 +90,8 @@ export interface StdioConfig {
   cwd: string
   /** Timeout per tool call or resource request in milliseconds. */
   toolCallTimeoutMs: number
+  /** Raw tool names and model-facing descriptions. When set, publish only these tools and omit server instructions. */
+  curatedTools?: Readonly<Record<string, string>>
   /** Optional budget for one connection attempt plus its initial tool sync, in milliseconds. */
   startupTimeoutMs?: number
   /** Budget for transport closure and local cleanup, in milliseconds (default 5000). */
@@ -120,6 +122,8 @@ export interface StreamableHttpConfig {
   headers: Record<string, string>
   /** Timeout per tool call or resource request in milliseconds. */
   toolCallTimeoutMs: number
+  /** Raw tool names and model-facing descriptions. When set, publish only these tools and omit server instructions. */
+  curatedTools?: Readonly<Record<string, string>>
   /** Optional budget for one connection attempt plus its initial tool sync, in milliseconds. */
   startupTimeoutMs?: number
   /** Budget for transport closure and local cleanup, in milliseconds (default 5000). */
@@ -158,6 +162,7 @@ export const ReconnectSchema: z<ReconnectConfig> = z.object({
 /* jscpd:ignore-start */
 // The catalog generator statically walks this literal and rejects spreads and
 // computed keys, so the branches restate their shared rows by construction.
+// The curatedTools union preserves omission instead of the empty dictionary default.
 export const Config = z.union([
   z.object({
     transport: z.const('stdio'),
@@ -167,6 +172,7 @@ export const Config = z.union([
     env: z.dict(String).default({}),
     cwd: z.string().default(''),
     toolCallTimeoutMs: z.number().default(DEFAULT_TOOL_CALL_TIMEOUT_MS),
+    curatedTools: z.union([z.dict(z.string().required()), z.const(undefined)]),
     startupTimeoutMs: z.number().min(1).max(MAX_TIMER_DELAY_MS),
     closeTimeoutMs: z.number().min(1).max(MAX_TIMER_DELAY_MS).default(DEFAULT_CLOSE_TIMEOUT_MS),
     expandTemplates: z.boolean().default(false),
@@ -180,6 +186,7 @@ export const Config = z.union([
     url: z.string().required(),
     headers: z.dict(String).default({}),
     toolCallTimeoutMs: z.number().default(DEFAULT_TOOL_CALL_TIMEOUT_MS),
+    curatedTools: z.union([z.dict(z.string().required()), z.const(undefined)]),
     startupTimeoutMs: z.number().min(1).max(MAX_TIMER_DELAY_MS),
     closeTimeoutMs: z.number().min(1).max(MAX_TIMER_DELAY_MS).default(DEFAULT_CLOSE_TIMEOUT_MS),
     expandTemplates: z.boolean().default(false),

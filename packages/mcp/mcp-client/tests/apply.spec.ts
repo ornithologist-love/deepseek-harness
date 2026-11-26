@@ -152,6 +152,7 @@ describe('mcp-client plugin module exports', () => {
       command: 'echo',
     } as never)
     expect(omitted.startupTimeoutMs).toBeUndefined()
+    expect(omitted.curatedTools).toBeUndefined()
     expect(omitted.closeTimeoutMs).toBe(5_000)
     expect(omitted.expandTemplates).toBe(false)
     expect(omitted.reconnect).toEqual({ enabled: true, initialDelayMs: 500, maxDelayMs: 30_000, maxAttempts: 10 })
@@ -218,6 +219,36 @@ describe('apply (plugin lifecycle)', () => {
     expect(mockSetNotificationHandler).toHaveBeenCalled()
     expect(ctx.tools.get('mcp__srv__remote')).toBeDefined()
     expect(ctx.tools.get('remote')).toBeUndefined()
+  })
+
+  it.each([true, false])('registers only the curated catalog (includes remote: %s)', async (includeTool) => {
+    const parameters = { type: 'object', properties: { id: { type: 'string' } }, required: ['id'] }
+    mockListTools.mockResolvedValue({
+      tools: [
+        { name: 'remote', description: 'Server description', inputSchema: parameters },
+        { name: 'other', inputSchema: { type: 'object' } },
+      ],
+    })
+    const getInstructions = vi.spyOn(MockClient.prototype, 'getInstructions').mockReturnValue('Uncurated instructions')
+    onTestFinished(() => getInstructions.mockRestore())
+    const curatedTools: Readonly<Record<string, string>> = includeTool ? { remote: 'Local description' } : {}
+    await apply(ctx, ConfigSchema({
+      transport: 'streamable-http',
+      serverName: 'srv',
+      url: 'https://example.test/mcp',
+      curatedTools,
+      failOnStartupError: true,
+      maxInstructionBytes: 1,
+    }))
+
+    expect(ctx.tools.get('mcp__srv__other')).toBeUndefined()
+    const tool = ctx.tools.get('mcp__srv__remote')
+    if (includeTool) {
+      expect(tool).toMatchObject({ description: 'Local description', parameters })
+    } else {
+      expect(tool).toBeUndefined()
+    }
+    expect(renderPrompt(await ctx.systemPrompt.assemble())).not.toContain('Uncurated instructions')
   })
 
   it('keeps the Cordis plugin loading until initial discovery publishes its tools', async () => {

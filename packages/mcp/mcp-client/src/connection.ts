@@ -129,6 +129,7 @@ export interface ConnectionHandle extends ServerContext {
  */
 export function startConnection(ctx: Context, config: Config, policy: ResolvedReconnectPolicy, status: McpStatusCell): ConnectionHandle {
   const label = `mcp-client(${config.serverName})`
+  const curatedTools = config.curatedTools ?? undefined
   const binding = new McpTemplateBinding(ctx, config)
   const diagnostic = (error: unknown, operation: string): string => binding.diagnostic(error, operation)
   const lifetime = new AbortController()
@@ -187,6 +188,7 @@ export function startConnection(ctx: Context, config: Config, policy: ResolvedRe
           serverName: config.serverName,
           toolCallTimeoutMs: config.toolCallTimeoutMs,
           signal,
+          ...curatedTools === undefined ? {} : { curatedTools },
           ...config.expandTemplates ? { redact: (text: string) => binding.redact(text) } : {},
         }, disposers, () => isCurrent(record))
       })
@@ -326,7 +328,7 @@ export function startConnection(ctx: Context, config: Config, policy: ResolvedRe
       bindingValue = { config: resolved }
       await record.wire.connect(resolved, remaining())
       if (!isCurrent(record)) return
-      const text = client.getInstructions()?.trimEnd() ?? ''
+      const text = curatedTools === undefined ? client.getInstructions()?.trimEnd() ?? '' : ''
       const instructions = text ? `### MCP server: ${config.serverName}\n\n${text}` : ''
       const maxInstructionBytes = config.maxInstructionBytes ?? DEFAULT_MAX_INSTRUCTION_BYTES
       if (Buffer.byteLength(instructions) > maxInstructionBytes) throw new McpLocalError(`${label}: server instructions exceed maxInstructionBytes (${maxInstructionBytes})`)

@@ -40,6 +40,8 @@ declare module '@deepseek-ai/cordis' {
 export interface ToolBridgeOptions {
   serverName: string
   toolCallTimeoutMs: number
+  /** When present, register only tools named in this map and use their supplied descriptions. */
+  curatedTools?: Readonly<Record<string, string>>
   /** Generation cancellation combined with each tool execution's signal. */
   signal: AbortSignal
   /**
@@ -147,7 +149,9 @@ export async function syncTools(
   const response = client.getServerCapabilities()?.tools === undefined
     ? { tools: [] }
     : await client.listTools(undefined, { cacheMode: 'refresh', signal: opts.signal })
+  const { curatedTools } = opts
   for (const tool of response.tools) {
+    if (curatedTools !== undefined && !Object.hasOwn(curatedTools, tool.name)) continue
     const publicName = publicToolName(opts.serverName, tool.name)
     if (definitions.has(publicName)) {
       throw new Error(
@@ -157,7 +161,7 @@ export async function syncTools(
     definitions.set(publicName, createMcpToolDefinition(ctx, {
       name: publicName,
       rawName: tool.name,
-      description: tool.description ?? '',
+      description: curatedTools?.[tool.name] ?? tool.description ?? '',
       inputSchema: tool.inputSchema,
       outputSchema: tool.outputSchema,
       taskRequired: tool.execution?.taskSupport === 'required',
