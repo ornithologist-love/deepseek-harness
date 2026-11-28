@@ -16,9 +16,10 @@ function fixture() {
   trailing.append(label)
   row.append(tools, trailing)
   document.body.append(row)
-  const sizes = { row: 400, tools: 180, trailing: 220 }
+  const sizes = { row: 400, tools: 180, compactTools: 150, trailing: 220 }
   row.getBoundingClientRect = () => new DOMRect(0, 0, sizes.row, 36)
-  tools.getBoundingClientRect = () => new DOMRect(0, 0, tools.hidden ? 0 : sizes.tools, 28)
+  tools.getBoundingClientRect = () => new DOMRect(0, 0,
+    tools.hidden ? 0 : row.hasAttribute('data-permission-compact') ? sizes.compactTools : sizes.tools, 28)
   trailing.getBoundingClientRect = () => new DOMRect(0, 0,
     row.hasAttribute('data-model-compact') ? 70 : sizes.trailing, 28)
   const observe = vi.fn()
@@ -46,9 +47,30 @@ describe('composer control row measurement', () => {
     sizes.row = 428
     resize()
     expect(row.hasAttribute('data-model-compact')).toBe(false)
-    sizes.row -= 0.25
+    sizes.row -= 0.75
+    resize()
+    expect(row.hasAttribute('data-model-compact')).toBe(false)
+    sizes.row -= 2
     resize()
     expect(row.hasAttribute('data-model-compact')).toBe(true)
+    expect(row.hasAttribute('data-permission-compact')).toBe(false)
+  })
+
+  it('collapses the permission text only after the model text is not enough', () => {
+    const { row, sizes, resize } = fixture()
+    // Model compact: 180 + 12 + 70 = 262 needed.
+    sizes.row = 16 + 262
+    resize()
+    expect(row.hasAttribute('data-model-compact')).toBe(true)
+    expect(row.hasAttribute('data-permission-compact')).toBe(false)
+    sizes.row = 16 + 250
+    resize()
+    expect(row.hasAttribute('data-model-compact')).toBe(true)
+    expect(row.hasAttribute('data-permission-compact')).toBe(true)
+    sizes.row = 428
+    resize()
+    expect(row.hasAttribute('data-model-compact')).toBe(false)
+    expect(row.hasAttribute('data-permission-compact')).toBe(false)
   })
 
   it('remeasures changed text while collapsed without a row resize', async () => {

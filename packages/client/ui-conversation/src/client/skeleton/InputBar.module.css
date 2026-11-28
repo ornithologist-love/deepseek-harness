@@ -281,16 +281,18 @@
      controls' own centering stays untouched. */
   padding: 2px 8px 6px;
   min-width: 0;
-  /* Size container so the chips inside can collapse to icon-only when the
-     card runs out of row width (PermissionSelect @container rule). Anonymous
-     on purpose: CSS modules hash container-name per module, so a name declared
-     here can never match a query in another module's sheet. */
+  /* Size container for the compact-gap rule below. Label collapse is
+     content-measured (control-row-layout.ts), not a width breakpoint. */
   container-type: inline-size;
 }
 
 .row[data-model-compact] {
   --dsh-composer-model-text-display: none;
   --dsh-composer-model-icon-display: block;
+}
+
+.row[data-permission-compact] {
+  --dsh-composer-permission-text-display: none;
 }
 
 .tools,
