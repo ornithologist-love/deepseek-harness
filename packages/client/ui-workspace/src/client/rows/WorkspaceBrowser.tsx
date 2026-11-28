@@ -38,8 +38,9 @@ import {
   deriveFlat, deriveGroups, deriveSearchResults, orderByRecency, owningGroupKey, owningParentFolder,
   pinCurrentBlank, reconcileManualOrder, sessionMemberIds, UNGROUPED_KEY,
 } from '../tree.ts'
-import { LocalGlyph, ProjectRowItem, SearchResultItem, SessionNodeItem } from './Rows.tsx'
+import { LocalGlyph, ProjectRowItem, SearchResultItem, SessionNodeItem, type WorkspaceRowDecoration } from './Rows.tsx'
 import { ExternalGroups } from './ExternalGroups.tsx'
+import { PinnedSessions, pinnedCardOrder, pinnedCards } from './PinnedSessions.tsx'
 import { MachineTitle } from './MachineTitle.tsx'
 import { FLAT_SESSION_ORDER_KEY, type SessionGroupBy } from '../stores.ts'
 import { WorkspacePickFlow } from '../WorkspacePicker.tsx'
@@ -302,6 +303,8 @@ type SessionTreeProps = Pick<
   revealSessionId?: SessionId | undefined
   /** Acknowledge that the chosen Session row has been revealed. */
   onSessionRevealed: (sessionId: SessionId) => void
+  /** Card layout only: the pinned Session card section rendered above the groups. */
+  pinnedSection?: ReactNode
 }
 
 /** The list-empty placeholder — a glyph over the text; the archived-only view names its filter and offers the way back. */
@@ -339,6 +342,28 @@ function visibleSessions(list: SessionListState, presentation: WorkspacePresenta
   }
 }
 
+/**
+ * The pin and icon actions a local Workspace row offers under the deployment presentation.
+ * @param presentation - current Workspace presentation.
+ * @param workspaceId - the row's Workspace.
+ * @param displayTitle - the row's display title.
+ * @returns the row decoration; members are absent where the deployment offers no action.
+ */
+function localDecoration(
+  presentation: WorkspacePresentationSnapshot, workspaceId: WorkspaceId, displayTitle: string,
+): WorkspaceRowDecoration {
+  const item = presentation.items.find(entry => entry.workspaceId === workspaceId)
+  const target = { kind: 'local', workspaceId } as const
+  const { setWorkspacePinned, editWorkspaceIcon } = presentation
+  const pinned = item?.pinned === true
+  return {
+    pinned,
+    togglePin: setWorkspacePinned === undefined || item?.pinLocked === true
+      ? undefined : () => { setWorkspacePinned(target, !pinned) },
+    editIcon: editWorkspaceIcon === undefined ? undefined : () => { editWorkspaceIcon(target, displayTitle) },
+  }
+}
+
 /** The scrolling session tree; unmounting drops the sessions subscription and the session watermarks. */
 function SessionTree({
   presentation, list, useSessionStatus, startSession, open, workspaces, ungroupedSessionIds,
@@ -349,7 +374,7 @@ function SessionTree({
   insertWorkspaceBefore,
   nestWorkspaces, groupExpansion, setGroupExpanded,
   setSessionOrder, home, t, onAddRemote, localExpanded = true,
-  revealSessionId, onSessionRevealed, shortcuts,
+  revealSessionId, onSessionRevealed, shortcuts, pinnedSection,
 }: SessionTreeProps) {
   const panelActive = usePanelInfo(info => info.activePanelId !== null)
   const statuses = useSessionStatus(s => s)
@@ -400,10 +425,19 @@ function SessionTree({
       // The Recent heading cannot be collapsed, so its bucket stays expanded.
       .filter(key => (key === UNGROUPED_KEY && recent) || (groupExpansion[key] ?? ancestorKeys.has(key)))
   }, [groupExpansion, parents, workspaces, recent])
-  const groups = useMemo(() => deriveGroups(list, workspaces, rowState, statuses, {
-    expandedGroups,
-    ungroupedOrder: ungroupedSessionIds,
-  }), [list, workspaces, rowState, statuses, expandedGroups, ungroupedSessionIds])
+  const groups = useMemo(() => {
+    const derived = deriveGroups(list, workspaces, rowState, statuses, {
+      expandedGroups,
+      ungroupedOrder: ungroupedSessionIds,
+    })
+    // Card layout lists pinned Sessions in the card section instead of their groups.
+    if (presentation.layout !== 'cards') return derived
+    return derived.map(group => ({
+      ...group,
+      sessions: group.sessions.filter(node => !node.pinned),
+      sessionCount: group.sessionCount - group.sessions.filter(node => node.pinned).length,
+    }))
+  }, [list, workspaces, rowState, statuses, expandedGroups, ungroupedSessionIds, presentation.layout])
   useEffect(() => {
     for (let key = revealGroup; key !== undefined; key = parents.get(key)) {
       if (groupExpansion[key] === false || (key === revealGroup && groupExpansion[key] !== true)) {
@@ -546,6 +580,7 @@ function SessionTree({
       <div
         key={group.key}
         style={{ '--dsh-workspace-indent': `${depth * 12}px` } as CSSProperties}
+        data-expanded={group.expanded && group.workspaceId !== undefined ? '' : undefined}
         className={clsx(
           css.groupSection,
           workspaceMarker === 'before' && css.workspaceDropBefore,
@@ -582,6 +617,7 @@ function SessionTree({
         <ProjectRowItem
           recent={recent && group.workspaceId === undefined}
           icon={presentation.items.find(item => item.workspaceId === group.workspaceId)?.icon}
+          decoration={workspaceId === undefined ? undefined : localDecoration(presentation, workspaceId, group.label)}
           newShortcut={shortcuts.find(row => row.id === 'session.new')}
           group={group}
           renderFactorySlot={renderFactorySlot} useContextMenu={useContextMenu} useContextMenuTarget={useContextMenuTarget}
@@ -687,7 +723,8 @@ function SessionTree({
   const groupRows = localExpanded ? rootGroups.filter(group => group.workspaceId !== undefined).map(group => renderGroup(group, 0)) : []
   const looseRows = rootGroups.filter(group => group.workspaceId === undefined).map(group => renderGroup(group, 0))
   return (
-    <HoverCardGroup className={clsx(css.treeBody, css.wide)}>
+    <HoverCardGroup className={clsx(css.treeBody, css.wide, presentation.layout === 'cards' && css.cards)}>
+      {pinnedSection}
       {workspaceDropAtListStart && <span className={css.listTopDropIndicator} aria-hidden="true" />}
       <AnimatedRows
         className={clsx(css.list, workspaceDropAtListStart && css.listTopDropActive)}
@@ -701,7 +738,8 @@ function SessionTree({
           <EmptySessions rowState={rowState} onLeaveArchivedOnly={onLeaveArchivedOnly} t={t} />
         )}
         {groupRows}
-        <ExternalGroups catalog={presentation.external} active={panelActive} recent={recent}
+        <ExternalGroups catalog={presentation.external} decorations={presentation.externalItems}
+          setPinned={presentation.setWorkspacePinned} editIcon={presentation.editWorkspaceIcon} active={panelActive} recent={recent}
           archivedFilter={rowState.archivedFilter} onAdd={onAddRemote}
           machineExpansion={presentation.machineExpansion} t={t}
           useContextMenu={useContextMenu} useContextMenuTarget={useContextMenuTarget} />
@@ -1135,6 +1173,14 @@ export function WorkspaceBrowser({
   const saveSessionOrder = (accountKey: string, order: readonly string[]): void => {
     actions.setSessionOrder(accountKey, order, activeSessionOrders)
   }
+  const pinnedOrder = useStore(s => s.pinnedOrder)
+  const sessionStatuses = useSessionStatus(s => s)
+  const cards = useMemo(() => {
+    if (presentation.layout !== 'cards') return []
+    const icons = new Map(presentation.items.flatMap(item => item.icon === undefined ? [] : [[item.workspaceId, item.icon] as const]))
+    return pinnedCards(pinnedCardOrder(pinnedSessionIds, pinnedOrder), list, new Set(archivedSessionIds), workspaces, icons,
+      id => sessionStatuses.get(id)?.running ?? list.byId[id]?.running === true)
+  }, [presentation.layout, presentation.items, pinnedSessionIds, pinnedOrder, list, archivedSessionIds, workspaces, sessionStatuses])
   // The query outlives the tree and the input (both wide-only) so collapsing
   // does not silently drop an in-progress filter.
   const [query, setQuery] = useState('')
@@ -1452,7 +1498,8 @@ export function WorkspaceBrowser({
           itself is wide-only. */}
       <div ref={wide ? bindScrollerRef : undefined} className={css.listArea} data-sidebar-list-area="">
         {wide && (presentation.external?.hideLocalWorkspaces
-          ? <ExternalGroups catalog={presentation.external} active={true} query={normalizedQuery}
+          ? <ExternalGroups catalog={presentation.external} decorations={presentation.externalItems}
+            setPinned={presentation.setWorkspacePinned} editIcon={presentation.editWorkspaceIcon} active={true} query={normalizedQuery}
             machineExpansion={presentation.machineExpansion} recent={presentation.ungrouped === 'recent'} t={t}
             useContextMenu={useContextMenu} useContextMenuTarget={useContextMenuTarget} />
           : normalizedQuery !== ''
@@ -1536,6 +1583,10 @@ export function WorkspaceBrowser({
                   insertWorkspaceBefore={insertWorkspaceBefore}
                   revealSessionId={revealSessionId}
                   onSessionRevealed={acknowledgeSessionReveal}
+                  pinnedSection={presentation.layout === 'cards'
+                    ? <PinnedSessions cards={cards} currentId={mainSessionId} onOpen={guardedOpen}
+                      renderSlot={renderSlot} onReorder={actions.setPinnedOrder} t={t} />
+                    : undefined}
                   home={home}
                   t={t}
                 />

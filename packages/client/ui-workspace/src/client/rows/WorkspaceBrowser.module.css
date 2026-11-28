@@ -606,6 +606,130 @@
   margin-top: 4px;
 }
 
+/* Card layout: an expanded Workspace draws its header and Session run as one card. */
+.cards { }
+
+.cards .groupSection[data-expanded] {
+  border-radius: var(--dsw-radius-md);
+  background: var(--dsw-alias-fill-tsp-secondary);
+  padding-bottom: 4px;
+  margin-block: 6px;
+}
+
+/* Pinned Session cards above the Workspace sections. */
+.pinnedSection {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 2px 0 10px;
+}
+
+.pinnedLabel {
+  padding: 0 var(--dsh-sidebar-row-padding);
+  height: 24px;
+  display: flex;
+  align-items: center;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--dsw-alias-label-tertiary);
+}
+
+.pinnedCard {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 8px 10px 9px;
+  border-radius: var(--dsw-radius-md);
+  background: var(--dsw-alias-fill-tsp-secondary);
+  border: 1px solid transparent;
+  cursor: pointer;
+  text-align: left;
+  color: var(--dsw-alias-label-primary);
+  outline: none;
+}
+
+.pinnedCard:focus-visible { box-shadow: 0 0 0 2px var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary)); }
+
+@media (hover: hover) {
+  .pinnedCard:hover { background: var(--dsw-alias-interactive-bg-hover); }
+}
+
+.pinnedCard[aria-selected='true'] {
+  background: var(--dsw-alias-interactive-bg-selected, var(--dsw-alias-interactive-bg-hover));
+  border-color: var(--dsw-alias-border-l3, transparent);
+}
+
+.pinnedCardTop {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.pinnedCardTitle {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+  line-height: 20px;
+}
+
+.pinnedCardTime {
+  flex: none;
+  font-size: 11px;
+  color: var(--dsw-alias-label-tertiary);
+  font-variant-numeric: tabular-nums;
+}
+
+.pinnedCardMeta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--dsw-alias-label-secondary);
+}
+
+.pinnedCardMeta > span:last-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pinnedCardIcon {
+  display: inline-flex;
+  flex: none;
+  width: 14px;
+  height: 14px;
+}
+
+.pinnedCardIcon > img,
+.pinnedCardIcon > svg {
+  width: 14px;
+  height: 14px;
+  object-fit: contain;
+}
+
+.pinnedCardUnpin {
+  position: absolute;
+  top: 5px;
+  right: 6px;
+  display: none;
+  gap: 2px;
+}
+
+@media (hover: hover) {
+  .pinnedCard:hover .pinnedCardUnpin { display: flex; }
+  .pinnedCard:hover .pinnedCardTime { visibility: hidden; }
+}
+
+.pinnedCard.pinnedDropBefore { box-shadow: inset 0 2px 0 var(--dsw-alias-state-business-primary); }
+.pinnedCard.pinnedDropAfter { box-shadow: inset 0 -2px 0 var(--dsw-alias-state-business-primary); }
+
 .listTopDropIndicator,
 .workspaceDropBefore::before,
 .workspaceDropAfter::after {

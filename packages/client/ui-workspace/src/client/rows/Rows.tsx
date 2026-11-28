@@ -14,9 +14,9 @@ import type { PointerEvent, ReactNode, RefObject } from 'react'
 import clsx from 'clsx'
 import type { PropsRenderSlots } from '@deepseek-ai/dsh-client-ui-slots'
 import {
-  HoverCard, IconArchiveOutlineRegular,
+  HoverCard, IconArchiveOutlineRegular, IconEditOutlineRegular,
   IconFolderCloseRegular, IconFolderOpenRegular,
-  IconNewChatOutlineRegular, IconPinFillRegular,
+  IconNewChatOutlineRegular, IconPinFillRegular, IconPinOutlineRegular,
   IconTriangleRightFillRegular, IconUnarchiveOutlineRegular, relativeTime, StateDot, Tooltip, useRowDragPreview,
 } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { ShortcutCatalogEntry } from '@deepseek-ai/dsh-client-shortcuts/client'
@@ -150,7 +150,7 @@ function useTitleMarquee(title: RefObject<HTMLSpanElement | null>): {
 }
 
 /** Localized compact relative time ("刚刚"/"5分钟" in zh, "now"/"5min" in en). */
-function timeLabel(updatedAt: number, now: number, t: RowTranslate): string {
+export function timeLabel(updatedAt: number, now: number, t: RowTranslate): string {
   const { unit, n } = relativeTime(updatedAt, now)
   return unit === 'now' ? t('time.now') : t(`time.${unit}`, { n })
 }
@@ -218,12 +218,23 @@ function rowHalf(e: { clientY: number; currentTarget: HTMLElement }): 'before' |
   return e.clientY < rect.top + rect.height / 2 ? 'before' : 'after'
 }
 
+/** Deployment decoration actions of one Workspace row; each absent member offers no control. */
+export interface WorkspaceRowDecoration {
+  /** Current pin state; a pinned row shows the pin marker. */
+  readonly pinned?: boolean
+  /** Toggle the pin; absent while the deployment fixes the pin state. */
+  readonly togglePin?: (() => void) | undefined
+  /** Open the icon editor for this row. */
+  readonly editIcon?: (() => void) | undefined
+}
+
 /** Owner props of one Workspace header row; the access Hooks are the browser root's own standard seats. */
 type ProjectRowItemProps = {
   recent?: boolean
   remoteHost?: string | undefined
   subtitle?: string | undefined
   icon?: WorkspacePresentationIcon | undefined
+  decoration?: WorkspaceRowDecoration | undefined
   group: GroupNode
   newShortcut?: ShortcutCatalogEntry | undefined
   containsCurrentDescendant?: boolean
@@ -285,7 +296,7 @@ function WorkspaceProjectRow({ workspaceId, ...props }: ProjectRowItemProps & { 
 }
 
 function ProjectRow({
-  recent = false, icon, remoteHost, subtitle, group, containsCurrentDescendant = false, onToggle, drag: offeredDrag,
+  recent = false, icon, decoration, remoteHost, subtitle, group, containsCurrentDescendant = false, onToggle, drag: offeredDrag,
   home, newShortcut, t, actions, renderFactorySlot, useContextMenuTarget, useContextMenu,
 }: Omit<ProjectRowItemProps, 'onCreate'> & { actions: ProjectRowActions }) {
   const { getTriggerProps } = useContextMenu()
@@ -332,7 +343,27 @@ function ProjectRow({
         <span className={css.title}>{label}</span>
         {subtitle && <small className={css.subtitle}>{subtitle}</small>}
       </span>
+      {decoration?.pinned === true && <span className={css.workspacePinMarker} role="img" aria-label={t('row.pinned')}>
+        <IconPinFillRegular size={12} />
+      </span>}
       <span className={css.rowActions}>
+        {decoration?.togglePin !== undefined && (
+          <Tooltip label={t(decoration.pinned === true ? 'actions.unpinWorkspace' : 'actions.pinWorkspace')} side="bottom" align="end" delayMs={500} portal>
+            <button type="button" className={css.iconButton}
+              aria-label={t(decoration.pinned === true ? 'actions.unpinWorkspace' : 'actions.pinWorkspace')}
+              onClick={(e) => { e.stopPropagation(); decoration.togglePin?.() }}>
+              {decoration.pinned === true ? <IconPinFillRegular size={14} /> : <IconPinOutlineRegular size={14} />}
+            </button>
+          </Tooltip>
+        )}
+        {decoration?.editIcon !== undefined && (
+          <Tooltip label={t('actions.workspaceIcon')} side="bottom" align="end" delayMs={500} portal>
+            <button type="button" className={css.iconButton} aria-label={t('actions.workspaceIcon')}
+              onClick={(e) => { e.stopPropagation(); decoration.editIcon?.() }}>
+              <IconEditOutlineRegular size={14} />
+            </button>
+          </Tooltip>
+        )}
         {workspaceMenuTarget !== undefined && (
           renderFactorySlot('contextMenu.button', {
             target: { kind: 'workspace', value: { ...workspaceMenuTarget, displayTitle: label } },

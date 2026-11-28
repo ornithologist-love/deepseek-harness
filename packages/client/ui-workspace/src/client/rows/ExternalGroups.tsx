@@ -4,7 +4,7 @@ import {
   IconSearchOutlineRegular, IconUnarchiveOutlineRegular, Menu, Tooltip,
 } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { WorkspaceBrowserProps } from '../contract/slots.ts'
-import type { ExternalWorkspaceHostId, WorkspacePresentationSnapshot } from '../presentation.ts'
+import type { ExternalWorkspaceHostId, ExternalWorkspaceKey, WorkspacePresentationSnapshot } from '../presentation.ts'
 import type { ArchivedFilter } from '../tree.ts'
 import { MachineTitle } from './MachineTitle.tsx'
 import { ProjectRowItem, RemoteGlyph, SessionNodeItem } from './Rows.tsx'
@@ -41,7 +41,7 @@ function ArchiveAction({ archived, change, onError, t }: {
 
 /** Native rows, supplied by another Host; identities never enter local controllers. */
 export function ExternalGroups({ catalog, t, active, query = '', recent = false, archivedFilter = 'default', onAdd, machineExpansion,
-  useContextMenu, useContextMenuTarget }: {
+  decorations, setPinned, editIcon, useContextMenu, useContextMenuTarget }: {
     catalog: WorkspacePresentationSnapshot['external']
     t: WorkspaceBrowserProps['t']
     active: boolean
@@ -52,6 +52,12 @@ export function ExternalGroups({ catalog, t, active, query = '', recent = false,
     /** Add a Workspace on one machine; present only where machine sections sit beside the local section. */
     onAdd?: ((hostId: ExternalWorkspaceHostId) => void) | undefined
     machineExpansion?: WorkspacePresentationSnapshot['machineExpansion']
+    /** Per-row pin and icon entries; rows without one keep the default presentation. */
+    decorations?: WorkspacePresentationSnapshot['externalItems']
+    /** Pin toggle for external Workspace rows. */
+    setPinned?: WorkspacePresentationSnapshot['setWorkspacePinned']
+    /** Icon editor for external Workspace rows. */
+    editIcon?: WorkspacePresentationSnapshot['editWorkspaceIcon']
   } & ExternalRowSeats) {
   const seats = { useContextMenu, useContextMenuTarget }
   const [collapsed, setCollapsed] = useState<Readonly<Record<string, boolean>>>({})
@@ -95,9 +101,13 @@ export function ExternalGroups({ catalog, t, active, query = '', recent = false,
           const hostNeedle = needle || (hostQuery ?? '').trim().toLocaleLowerCase()
           const hostExpanded = !!needle || hostQuery !== undefined || machineExpansion?.hosts[host.id] !== false
           const setArchived = machineTools && host.online && host.canArchive ? catalog.setSessionArchived : undefined
-          const items = hostExpanded ? catalog.items.filter(item => item.hostId === host.id
+          const decorationOf = (key: ExternalWorkspaceKey) => decorations?.find(entry => entry.key === key)
+          const matched = hostExpanded ? catalog.items.filter(item => item.hostId === host.id
             && (!hostNeedle || `${item.title} ${host.name}`.toLocaleLowerCase().includes(hostNeedle)
               || item.sessions.some(row => row.title.toLocaleLowerCase().includes(hostNeedle)))) : []
+          // Pinned Workspaces lead their machine section, keeping the catalog order within each part.
+          const items = [...matched.filter(item => decorationOf(item.key)?.pinned === true),
+            ...matched.filter(item => decorationOf(item.key)?.pinned !== true)]
           if (needle && !items.length) return null
           const closeSearch = () => { setHostQueries(({ [host.id]: _closed, ...rest }) => rest) }
           return <section key={host.id} className={css.machineSection} aria-label={host.name}>
@@ -142,8 +152,18 @@ export function ExternalGroups({ catalog, t, active, query = '', recent = false,
               if (itemRecent) sessions.sort((a, b) => b.updatedAt - a.updatedAt)
               const selected = active && catalog.activeKey === item.key
               const expanded = itemRecent || !!hostNeedle || collapsed[item.key] !== true
-              return <div key={item.key} className={css.groupSection} title={`${item.hostName} · ${item.path}`}>
+              const decoration = decorationOf(item.key)
+              const target = { kind: 'external', key: item.key } as const
+              const pinned = decoration?.pinned === true
+              return <div key={item.key} className={css.groupSection} title={`${item.hostName} · ${item.path}`}
+                data-expanded={expanded && item.workspaceId !== undefined ? '' : undefined}>
                 <ProjectRowItem recent={itemRecent} remoteHost={host.local ? undefined : item.hostName}
+                  icon={decoration?.icon}
+                  decoration={item.workspaceId === undefined ? undefined : {
+                    pinned,
+                    togglePin: setPinned === undefined ? undefined : () => { setPinned(target, !pinned) },
+                    editIcon: editIcon === undefined ? undefined : () => { editIcon(target, item.title) },
+                  }}
                   group={{ key: item.key, workspaceId: item.workspaceId,
                     label: item.title, cwd: item.path, createdAt: undefined, expanded, sessionCount: sessions.length,
                     containsCurrent: selected, sessions }} onToggle={() => { setCollapsed(value => ({ ...value, [item.key]: expanded })) }}

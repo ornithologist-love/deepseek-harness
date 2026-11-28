@@ -78,6 +78,20 @@ export interface WorkspacePresentationIcon {
   readonly ariaLabel?: string
 }
 
+/** Presentation entry of one external Workspace row, addressed by its navigation key. */
+export interface ExternalWorkspaceDecoration {
+  readonly key: ExternalWorkspaceKey
+  /** Pinned rows list before the others within their machine section. */
+  readonly pinned?: boolean
+  /** Image shown in place of the folder icon. */
+  readonly icon?: WorkspacePresentationIcon
+}
+
+/** The Workspace row a decoration action addresses. */
+export type WorkspaceDecorationTarget =
+  | { readonly kind: 'local'; readonly workspaceId: WorkspaceId }
+  | { readonly kind: 'external'; readonly key: ExternalWorkspaceKey }
+
 /** Presentation inputs supplied by one deployment-owned provider. */
 export interface WorkspacePresentationSnapshot {
   /** Host-persisted machine expansion; omitted entries are expanded. Undefined host id addresses the local section. */
@@ -93,9 +107,23 @@ export interface WorkspacePresentationSnapshot {
     readonly workspaceId: WorkspaceId
     /** Pinned Workspaces list before the others, keeping their relative order. */
     readonly pinned?: boolean
+    /** The pin state is fixed by the deployment; the row offers no pin toggle. */
+    readonly pinLocked?: boolean
     /** Image shown in the sidebar row and the picker in place of the folder icon. */
     readonly icon?: WorkspacePresentationIcon
   }[]
+  /** Per-row display entries of external Workspaces; rows without one keep the default presentation. */
+  readonly externalItems?: readonly ExternalWorkspaceDecoration[]
+  /**
+   * `cards` lifts pinned Sessions out of their groups into a reorderable card
+   * list above the browser and draws each expanded Workspace as one card;
+   * absent keeps pinned rows leading their own group.
+   */
+  readonly layout?: 'rows' | 'cards'
+  /** When present, Workspace rows without a locked pin offer a pin toggle that calls this. */
+  readonly setWorkspacePinned?: (target: WorkspaceDecorationTarget, pinned: boolean) => void
+  /** When present, Workspace rows offer an icon action that calls this with the row's display title. */
+  readonly editWorkspaceIcon?: (target: WorkspaceDecorationTarget, displayTitle: string) => void
   /**
    * `recent` titles the ungrouped bucket "Recent", keeps it expanded with a
    * non-collapsible heading, and flattens idle Session rows.
