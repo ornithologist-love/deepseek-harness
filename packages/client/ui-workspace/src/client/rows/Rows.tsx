@@ -14,7 +14,7 @@ import type { PointerEvent, ReactNode, RefObject } from 'react'
 import clsx from 'clsx'
 import type { PropsRenderSlots } from '@deepseek-ai/dsh-client-ui-slots'
 import {
-  HoverCard, IconArchiveOutlineRegular, IconEditOutlineRegular,
+  HoverCard, IconArchiveOutlineRegular, IconPersonalizationOutlineRegular,
   IconFolderCloseRegular, IconFolderOpenRegular,
   IconNewChatOutlineRegular, IconPinFillRegular, IconPinOutlineRegular,
   IconTriangleRightFillRegular, IconUnarchiveOutlineRegular, relativeTime, StateDot, Tooltip, useRowDragPreview,
@@ -360,7 +360,7 @@ function ProjectRow({
           <Tooltip label={t('actions.workspaceIcon')} side="bottom" align="end" delayMs={500} portal>
             <button type="button" className={css.iconButton} aria-label={t('actions.workspaceIcon')}
               onClick={(e) => { e.stopPropagation(); decoration.editIcon?.() }}>
-              <IconEditOutlineRegular size={14} />
+              <IconPersonalizationOutlineRegular size={14} />
             </button>
           </Tooltip>
         )}

@@ -1,4 +1,7 @@
-import { IconEditOutlineRegular, IconTrashOutlineRegular, IconPinFillRegular, IconPinOutlineRegular, IconUnarchiveOutlineRegular, IconArchiveOutlineRegular, IconBranchOutlineRegular, IconCopyOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives'
+import {
+  IconEditOutlineRegular, IconTrashOutlineRegular, IconPinFillRegular, IconPinOutlineRegular, IconUnarchiveOutlineRegular,
+  IconArchiveOutlineRegular, IconBranchOutlineRegular, IconCopyOutlineRegular, IconPersonalizationOutlineRegular,
+} from '@deepseek-ai/dsh-client-ui-primitives'
 import { SessionMenu } from './session-actions/SessionMenu.tsx'
 import type {} from '@deepseek-ai/dsh-client-ui-context-menu/client'
 /**
@@ -334,8 +337,30 @@ export function apply(ctx: Context): void {
       'workspace.pin': IconPinOutlineRegular, 'workspace.unpin': IconPinFillRegular,
       'workspace.archive': IconArchiveOutlineRegular, 'workspace.unarchive': IconUnarchiveOutlineRegular,
       'workspace.fork': IconBranchOutlineRegular, 'workspace.copy': IconCopyOutlineRegular,
+      'workspace.icon': IconPersonalizationOutlineRegular,
     })) yield ctx.slots.register({ name: 'contextMenu.icon', key }, Icon)
   })
+  // Deployment decoration actions also live in the Workspace menu, where hover-only buttons are not discoverable.
+  ctx.effect(() => ctx.contextMenus.register({
+    id: 'workspace.decoration', target: 'workspace', order: 200,
+    resolve: ({ workspaceId, displayTitle }) => {
+      const { items, setWorkspacePinned, editWorkspaceIcon } = presentation.getSnapshot()
+      const item = items.find(entry => entry.workspaceId === workspaceId)
+      const target = { kind: 'local', workspaceId } as const
+      const t = ctx.locale.bind(NS)
+      const pinned = item?.pinned === true
+      return [
+        ...(setWorkspacePinned !== undefined && item?.pinLocked !== true ? [{
+          id: 'pin', label: t(pinned ? 'actions.unpinWorkspace' : 'actions.pinWorkspace'),
+          icon: { key: pinned ? 'workspace.unpin' : 'workspace.pin' }, run: () => { setWorkspacePinned(target, !pinned) },
+        }] : []),
+        ...(editWorkspaceIcon !== undefined ? [{
+          id: 'icon', label: t('actions.workspaceIcon'), icon: { key: 'workspace.icon' },
+          run: () => { editWorkspaceIcon(target, displayTitle) },
+        }] : []),
+      ]
+    },
+  }), 'workspace: decoration menu actions')
   ctx.effect(() => ctx.contextMenus.register({
     id: 'workspace.rename', target: 'workspace', order: 100,
     resolve: ({ workspaceId, displayTitle }) => {
