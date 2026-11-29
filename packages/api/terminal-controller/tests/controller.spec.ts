@@ -45,6 +45,7 @@ function fixture(overrides: Partial<Config> = {}) {
   const effects = vi.spyOn(ctx.fiber, 'effect')
   const sandboxPolicy = { defaultMode: 'danger-full-access', workspaceRoot: '/workspace', resolve: vi.fn((): SandboxExecutionPolicy => ({ mode: 'danger-full-access', workspaceRoot: '/workspace' })) }
   const workingDirectory = {
+    defaultDirectory: '/workspace',
     get: vi.fn<(session: Agent['session']) => string>(session => session.header.cwd ?? '/workspace'),
     ensure: vi.fn<(agent: Agent, signal?: AbortSignal) => Promise<string>>(async agent => agent.session.header.cwd ?? '/workspace'),
   }
@@ -59,6 +60,9 @@ function fixture(overrides: Partial<Config> = {}) {
     })),
   }
   ctx.provide('subprocess', subprocess as never)
+  const defaultAgent = owner(ctx)
+  const liveAgents = new Map<SessionId, Agent>([[defaultAgent.id, defaultAgent]])
+  ctx.provide('agents', { get: (sessionId: SessionId) => liveAgents.get(sessionId) } as never)
   const controller = new TerminalController(ctx, { ...config, ...overrides })
   const disposeEffect = (label: string): Promise<void> => {
     const index = effects.mock.calls.findIndex(call => call[1] === label)
@@ -66,54 +70,55 @@ function fixture(overrides: Partial<Config> = {}) {
     if (result?.type !== 'return' || typeof result.value !== 'function') throw new Error(`Missing effect: ${label}`)
     return result.value()
   }
-  return { ctx, agent: owner(ctx), controller, subprocess, handle, sandboxPolicy, workingDirectory, disposeEffect }
+  return { ctx, agent: defaultAgent, liveAgents, controller, subprocess, handle, sandboxPolicy, workingDirectory, disposeEffect }
 }
 
 describe('TerminalController', () => {
   it('resolves execution services from an Agent plugin context without consumer injections', async () => {
-    const { ctx, controller } = fixture()
+    const { ctx, liveAgents, controller } = fixture()
     let agent: Agent | undefined
     await ctx.plugin((child) => { agent = owner(child) })
     if (agent === undefined) throw new Error('Agent plugin did not load')
-    expect(controller.environment(agent, signal())).toMatchObject({ cwd: '/workspace' })
-    await controller.create(agent, request, signal())
-    await controller.close(agent, id)
+    liveAgents.set(agent.id, agent)
+    expect(await controller.environment(agent.id, signal())).toMatchObject({ cwd: '/workspace' })
+    await controller.create(agent.id, request, signal())
+    await controller.close(agent.id, id)
   })
 
   it('creates the environment default shell and keeps an existing identity when that default changes', async () => {
     const { controller, agent, subprocess } = fixture({ shell: undefined })
     subprocess.terminalEnvironment.mockResolvedValue({ platform: 'posix', defaultShell: '/usr/local/bin/zsh' })
-    expect(controller.environment(agent, signal())).toEqual({ cwd: '/workspace', maxCols: 200, maxRows: 100, maxInputBytes: 1000, maxBufferedBytes: 100_000, scrollback: 100 })
+    expect(await controller.environment(agent.id, signal())).toEqual({ cwd: '/workspace', maxCols: 200, maxRows: 100, maxInputBytes: 1000, maxBufferedBytes: 100_000, scrollback: 100 })
     expect(subprocess.terminalEnvironment).not.toHaveBeenCalled()
-    const created = await controller.create(agent, request, signal())
+    const created = await controller.create(agent.id, request, signal())
     expect(created.shell.path).toBe('/usr/local/bin/zsh')
     expect(subprocess.spawnTerminal).toHaveBeenCalledWith(expect.objectContaining({ argv: ['/usr/local/bin/zsh', '-i'] }))
     subprocess.terminalEnvironment.mockResolvedValue({ platform: 'posix', defaultShell: '/bin/sh' })
-    expect(await controller.create(agent, request, signal())).toBe(created)
+    expect(await controller.create(agent.id, request, signal())).toBe(created)
     expect(subprocess.terminalEnvironment).toHaveBeenCalledOnce()
     expect(subprocess.spawnTerminal).toHaveBeenCalledOnce()
   })
 
   it('restores a running terminal after its default executable becomes unavailable', async () => {
     const { controller, agent, subprocess } = fixture({ shell: undefined })
-    await controller.create(agent, request, signal())
+    await controller.create(agent.id, request, signal())
     subprocess.resolveExecutable.mockRejectedValue(new SubprocessExecutableNotFoundError('default shell was removed'))
-    expect(controller.environment(agent, signal())).toMatchObject({ cwd: '/workspace', maxInputBytes: 1000 })
+    expect(await controller.environment(agent.id, signal())).toMatchObject({ cwd: '/workspace', maxInputBytes: 1000 })
     expect(controller.list(agent.id)).toMatchObject([{ id, state: 'running' }])
     const stream = attachController(agent, id, signal())[Symbol.asyncIterator]()
     try {
       expect(await stream.next()).toMatchObject({ done: false, value: { type: 'snapshot', info: { id, state: 'running' } } })
       expect(subprocess.resolveExecutable).toHaveBeenCalledOnce()
-      await expect(controller.create(agent, { ...request, id: 'new-terminal' as WebTerminalId }, signal())).rejects.toThrow('default shell was removed')
+      await expect(controller.create(agent.id, { ...request, id: 'new-terminal' as WebTerminalId }, signal())).rejects.toThrow('default shell was removed')
       expect(subprocess.spawnTerminal).toHaveBeenCalledOnce()
     } finally { await stream.return?.() }
   })
 
-  it('honors cancellation before reading environment limits', () => {
+  it('honors cancellation before reading environment limits', async () => {
     const { controller, agent, subprocess, sandboxPolicy } = fixture()
     const abort = new AbortController()
     abort.abort(new Error('request cancelled'))
-    expect(() => controller.environment(agent, abort.signal)).toThrow('request cancelled')
+    await expect(controller.environment(agent.id, abort.signal)).rejects.toThrow('request cancelled')
     expect(subprocess.terminalEnvironment).not.toHaveBeenCalled()
     expect(sandboxPolicy.resolve).not.toHaveBeenCalled()
   })
@@ -124,15 +129,15 @@ describe('TerminalController', () => {
     sandboxPolicy.resolve.mockReturnValue(policy)
     const confine = vi.fn(async (argv: readonly string[], _policy: SandboxExecutionPolicy) => ({ argv: [...argv] }))
     ctx.provide('sandbox', { confine } as never)
-    const first = await controller.create(agent, request, signal())
+    const first = await controller.create(agent.id, request, signal())
     workingDirectory.get.mockReturnValue('/workspace/selected')
     workingDirectory.ensure.mockResolvedValue('/workspace/selected')
 
-    expect(controller.environment(agent, signal()).cwd).toBe('/workspace/selected')
+    expect((await controller.environment(agent.id, signal())).cwd).toBe('/workspace/selected')
     expect(workingDirectory.ensure).toHaveBeenCalledOnce()
-    expect(await controller.create(agent, request, signal())).toBe(first)
+    expect(await controller.create(agent.id, request, signal())).toBe(first)
     expect(first.cwd).toBe('/workspace')
-    const second = await controller.create(agent, { ...request, id: 'second' as WebTerminalId }, signal())
+    const second = await controller.create(agent.id, { ...request, id: 'second' as WebTerminalId }, signal())
 
     expect(second.cwd).toBe('/workspace/selected')
     expect(subprocess.spawnTerminal).toHaveBeenNthCalledWith(1, expect.objectContaining({ cwd: '/workspace' }))
@@ -152,7 +157,7 @@ describe('TerminalController', () => {
       await release.promise
       return path
     })
-    const creating = controller.create(agent, request, signal())
+    const creating = controller.create(agent.id, request, signal())
     try {
       await entered.promise
       workingDirectory.get.mockReturnValue('/workspace/later')
@@ -171,25 +176,25 @@ describe('TerminalController', () => {
     const { controller, agent, subprocess, workingDirectory } = fixture()
     workingDirectory.get.mockReturnValue('/missing')
     workingDirectory.ensure.mockResolvedValue('/workspace/recovered')
-    expect(controller.environment(agent, signal()).cwd).toBe('/missing')
+    expect((await controller.environment(agent.id, signal())).cwd).toBe('/missing')
     expect(workingDirectory.ensure).not.toHaveBeenCalled()
 
-    const created = await controller.create(agent, request, signal())
+    const created = await controller.create(agent.id, request, signal())
 
     expect(created.cwd).toBe('/workspace/recovered')
     expect(workingDirectory.ensure).toHaveBeenCalledWith(agent, expect.any(AbortSignal))
     expect(subprocess.spawnTerminal).toHaveBeenCalledWith(expect.objectContaining({ cwd: '/workspace/recovered' }))
     workingDirectory.ensure.mockRejectedValue(new Error('original directory is unavailable'))
-    expect(controller.environment(agent, signal()).cwd).toBe('/missing')
-    expect(await controller.create(agent, request, signal())).toBe(created)
-    await expect(controller.create(agent, { ...request, id: 'unavailable' as WebTerminalId }, signal()))
+    expect((await controller.environment(agent.id, signal())).cwd).toBe('/missing')
+    expect(await controller.create(agent.id, request, signal())).toBe(created)
+    await expect(controller.create(agent.id, { ...request, id: 'unavailable' as WebTerminalId }, signal()))
       .rejects.toThrow('original directory is unavailable')
     expect(subprocess.spawnTerminal).toHaveBeenCalledOnce()
   })
 
   it('deduplicates concurrent creates, scopes access by Session, and preserves terminals when a stream aborts', async () => {
     const { controller, agent, ctx, subprocess, handle } = fixture()
-    const [first, second] = await Promise.all([controller.create(agent, request, signal()), controller.create(agent, request, signal())])
+    const [first, second] = await Promise.all([controller.create(agent.id, request, signal()), controller.create(agent.id, request, signal())])
     expect(first.id).toBe(second.id)
     expect(subprocess.spawnTerminal).toHaveBeenCalledOnce()
     expect(subprocess.spawnTerminal).toHaveBeenCalledWith(expect.objectContaining({ terminalType: 'xterm-256color', cwd: '/workspace' }))
@@ -203,19 +208,19 @@ describe('TerminalController', () => {
     abort.abort()
     await stream.return?.()
     expect(handle.terminate).not.toHaveBeenCalled()
-    await controller.close(agent, id)
+    await controller.close(agent.id, id)
     expect(handle.terminate).toHaveBeenCalledOnce()
     expect(controller.list(agent.id)).toEqual([])
-    await controller.close(agent, id)
+    await controller.close(agent.id, id)
   })
 
   it('waits for pending allocation when explicitly closing and rolls back cancellation before publication', async () => {
     const { controller, agent, subprocess, handle } = fixture()
     const allocation = Promise.withResolvers<SubprocessTerminalHandle>()
     subprocess.spawnTerminal.mockImplementationOnce(() => allocation.promise)
-    const creating = controller.create(agent, request, signal())
+    const creating = controller.create(agent.id, request, signal())
     const rejected = expect(creating).rejects.toThrow('closed in this Session')
-    const closing = controller.close(agent, id)
+    const closing = controller.close(agent.id, id)
     allocation.resolve(handle)
     await rejected
     await closing
@@ -225,12 +230,12 @@ describe('TerminalController', () => {
 
   it('rejects a delayed create after close even when that identity has never been allocated', async () => {
     const { controller, agent, subprocess } = fixture()
-    await controller.close(agent, id)
-    await controller.close(agent, id)
-    await expect(controller.create(agent, request, signal())).rejects.toThrow('closed in this Session')
+    await controller.close(agent.id, id)
+    await controller.close(agent.id, id)
+    await expect(controller.create(agent.id, request, signal())).rejects.toThrow('closed in this Session')
     expect(subprocess.spawnTerminal).not.toHaveBeenCalled()
     const nextId = 'next-terminal' as WebTerminalId
-    await expect(controller.create(agent, { ...request, id: nextId }, signal())).resolves.toMatchObject({ id: nextId })
+    await expect(controller.create(agent.id, { ...request, id: nextId }, signal())).resolves.toMatchObject({ id: nextId })
     expect(subprocess.spawnTerminal).toHaveBeenCalledOnce()
   })
 
@@ -239,17 +244,17 @@ describe('TerminalController', () => {
     const allocation = Promise.withResolvers<SubprocessTerminalHandle>()
     const spawning = Promise.withResolvers<undefined>()
     subprocess.spawnTerminal.mockImplementationOnce(() => { spawning.resolve(undefined); return allocation.promise })
-    const creating = controller.create(agent, request, signal())
-    const duplicate = controller.create(agent, request, signal())
+    const creating = controller.create(agent.id, request, signal())
+    const duplicate = controller.create(agent.id, request, signal())
     const rejected = expect(creating).rejects.toThrow('closed in this Session')
     const duplicateRejected = expect(duplicate).rejects.toThrow('closed in this Session')
     try {
       await spawning.promise
-      const closing = controller.close(agent, id)
-      await expect(controller.create(agent, request, signal())).rejects.toThrow('closed in this Session')
+      const closing = controller.close(agent.id, id)
+      await expect(controller.create(agent.id, request, signal())).rejects.toThrow('closed in this Session')
       allocation.resolve(handle)
       await Promise.all([rejected, duplicateRejected, closing])
-      await expect(controller.create(agent, request, signal())).rejects.toThrow('closed in this Session')
+      await expect(controller.create(agent.id, request, signal())).rejects.toThrow('closed in this Session')
       expect(handle.terminate).toHaveBeenCalledOnce()
       expect(subprocess.spawnTerminal).toHaveBeenCalledOnce()
       expect(controller.list(agent.id)).toEqual([])
@@ -261,29 +266,29 @@ describe('TerminalController', () => {
     const abort = new AbortController()
     subprocess.spawnTerminal.mockImplementationOnce(async () => { abort.abort(new Error('request disconnected')); return handle })
     vi.mocked(handle.terminate).mockRejectedValueOnce(new Error('cleanup failed'))
-    await expect(controller.create(agent, request, abort.signal)).rejects.toThrow('cleanup failed')
+    await expect(controller.create(agent.id, request, abort.signal)).rejects.toThrow('cleanup failed')
     expect(controller.list(agent.id)).toMatchObject([{ id, state: 'failed' }])
-    await controller.close(agent, id)
+    await controller.close(agent.id, id)
     expect(handle.terminate).toHaveBeenCalledTimes(2)
     expect(controller.list(agent.id)).toEqual([])
   })
 
   it('retains a terminal when process cleanup fails so closing can be retried', async () => {
     const { controller, agent, handle } = fixture()
-    await controller.create(agent, request, signal())
+    await controller.create(agent.id, request, signal())
     vi.mocked(handle.terminate).mockRejectedValueOnce(new Error('process still alive'))
-    await expect(controller.close(agent, id)).rejects.toThrow('still alive')
+    await expect(controller.close(agent.id, id)).rejects.toThrow('still alive')
     expect(controller.list(agent.id)).toHaveLength(1)
-    await expect(controller.create(agent, request, signal())).rejects.toThrow('closed in this Session')
-    await controller.close(agent, id)
+    await expect(controller.create(agent.id, request, signal())).rejects.toThrow('closed in this Session')
+    await controller.close(agent.id, id)
     expect(controller.list(agent.id)).toHaveLength(0)
   })
 
   it('rejects invalid dimensions and unavailable shells before allocating a process', async () => {
     const { controller, agent, subprocess } = fixture()
-    await expect(controller.create(agent, { ...request, cols: 1 }, signal())).rejects.toThrow('dimensions')
+    await expect(controller.create(agent.id, { ...request, cols: 1 }, signal())).rejects.toThrow('dimensions')
     subprocess.resolveExecutable.mockRejectedValueOnce(new SubprocessExecutableNotFoundError('shell unavailable'))
-    await expect(controller.create(agent, request, signal())).rejects.toThrow('unavailable')
+    await expect(controller.create(agent.id, request, signal())).rejects.toThrow('unavailable')
     expect(subprocess.spawnTerminal).not.toHaveBeenCalled()
 
   })
@@ -293,13 +298,13 @@ describe('TerminalController', () => {
     const allocation = Promise.withResolvers<SubprocessTerminalHandle>()
     const spawning = Promise.withResolvers<undefined>()
     subprocess.spawnTerminal.mockImplementationOnce(() => { spawning.resolve(undefined); return allocation.promise })
-    const creating = controller.create(agent, request, signal())
+    const creating = controller.create(agent.id, request, signal())
     try {
       await spawning.promise
-      await expect(controller.create(agent, { ...request, id: 'another' as WebTerminalId }, signal())).rejects.toMatchObject({ code: 'terminal/limit-reached', details: { limit: 1 } })
+      await expect(controller.create(agent.id, { ...request, id: 'another' as WebTerminalId }, signal())).rejects.toMatchObject({ code: 'terminal/limit-reached', details: { limit: 1 } })
     } finally { allocation.resolve(handle) }
     const first = await creating
-    expect(await controller.create(agent, request, signal())).toBe(first)
+    expect(await controller.create(agent.id, request, signal())).toBe(first)
     expect(subprocess.spawnTerminal).toHaveBeenCalledOnce()
   })
 
@@ -308,11 +313,11 @@ describe('TerminalController', () => {
     const abort = new AbortController()
     subprocess.spawnTerminal.mockImplementationOnce(async () => { abort.abort('lost request'); return handle })
     handle.terminate.mockRejectedValueOnce(new Error('still alive'))
-    await expect(controller.create(agent, request, abort.signal)).rejects.toThrow('cleanup failed')
+    await expect(controller.create(agent.id, request, abort.signal)).rejects.toThrow('cleanup failed')
     expect(controller.list(agent.id)).toMatchObject([{ id, state: 'failed', error: 'lost request' }])
-    await expect(controller.create(agent, request, signal())).rejects.toThrow('closed in this Session')
-    await expect(controller.create(agent, { ...request, id: 'another' as WebTerminalId }, signal())).rejects.toMatchObject({ code: 'terminal/limit-reached', details: { limit: 1 } })
-    await controller.close(agent, id)
+    await expect(controller.create(agent.id, request, signal())).rejects.toThrow('closed in this Session')
+    await expect(controller.create(agent.id, { ...request, id: 'another' as WebTerminalId }, signal())).rejects.toMatchObject({ code: 'terminal/limit-reached', details: { limit: 1 } })
+    await controller.close(agent.id, id)
     expect(controller.list(agent.id)).toEqual([])
   })
 
@@ -321,9 +326,9 @@ describe('TerminalController', () => {
     const allocation = Promise.withResolvers<SubprocessTerminalHandle>()
     const abort = new AbortController()
     subprocess.spawnTerminal.mockImplementationOnce(() => allocation.promise)
-    const creating = controller.create(agent, request, abort.signal)
+    const creating = controller.create(agent.id, request, abort.signal)
     const rejected = expect(creating).rejects.toThrow('cancelled')
-    const closing = controller.close(agent, id)
+    const closing = controller.close(agent.id, id)
     abort.abort(new Error('cancelled'))
     allocation.resolve(handle)
     await rejected
@@ -334,7 +339,7 @@ describe('TerminalController', () => {
 
   it('routes ordered input and resize through the current Remote attachment', async () => {
     const { controller, agent, handle } = fixture({ maxInputBytes: 6 })
-    await controller.create(agent, request, signal())
+    await controller.create(agent.id, request, signal())
     const input = inputChannel<TerminalInput>()
     const stream = attachController(agent, id, signal(), input.source)[Symbol.asyncIterator]()
     await stream.next()
@@ -346,7 +351,7 @@ describe('TerminalController', () => {
       expect((await stream.next()).value).toMatchObject({ type: 'state', info: { cols: 200, rows: 100 } })
       expect((await stream.next()).value).toMatchObject({ type: 'ack', sequence: 2 })
       expect(handle.resize).toHaveBeenCalledWith(200, 100)
-      controller.rename(agent, id, '  server logs  ')
+      controller.rename(agent.id, id, '  server logs  ')
       expect(controller.list(agent.id)).toMatchObject([{ title: 'server logs', cols: 200, rows: 100 }])
       input.push({ type: 'write', sequence: 3, data: '终端!' })
       await stream.next()
@@ -356,7 +361,7 @@ describe('TerminalController', () => {
 
   it.each([{ cols: 1.5, rows: 24 }, { cols: 201, rows: 24 }, { cols: 80, rows: 1.5 }, { cols: 80, rows: 0 }, { cols: 80, rows: 101 }])('rejects dimensions $cols × $rows before allocation', async (dimensions) => {
     const { controller, agent, subprocess, handle } = fixture()
-    await expect(controller.create(agent, { ...request, ...dimensions }, signal())).rejects.toThrow('dimensions')
+    await expect(controller.create(agent.id, { ...request, ...dimensions }, signal())).rejects.toThrow('dimensions')
 
     expect(subprocess.spawnTerminal).not.toHaveBeenCalled()
     expect(handle.resize).not.toHaveBeenCalled()
@@ -364,11 +369,11 @@ describe('TerminalController', () => {
 
   it('rejects invalid wire identities and names without changing retained terminals', async () => {
     const { controller, agent } = fixture()
-    await expect(controller.create(agent, { ...request, id: '../terminal' as WebTerminalId }, signal())).rejects.toThrow('Invalid terminal identity')
-    expect(() => controller.attach(agent, id, signal())).toThrow('Remote invocation')
-    expect(() => { controller.rename(agent, id, '  ') }).toThrow('1–120')
-    expect(() => { controller.rename(agent, id, 'x'.repeat(121)) }).toThrow('1–120')
-    await controller.close(agent, id)
+    await expect(controller.create(agent.id, { ...request, id: '../terminal' as WebTerminalId }, signal())).rejects.toThrow('Invalid terminal identity')
+    expect(() => controller.attach(agent.id, id, signal())).toThrow('Remote invocation')
+    expect(() => { controller.rename(agent.id, id, '  ') }).toThrow('1–120')
+    expect(() => { controller.rename(agent.id, id, 'x'.repeat(121)) }).toThrow('1–120')
+    await controller.close(agent.id, id)
     expect(controller.list(agent.id)).toEqual([])
   })
 
@@ -377,35 +382,38 @@ describe('TerminalController', () => {
     sandboxPolicy.resolve.mockReturnValue({ mode, workspaceRoot: '/workspace', sessionId: agent.id })
     const confine = vi.fn((argv: readonly string[]) => ({ argv: ['sandbox-runner', ...argv] }))
     ctx.provide('sandbox', { confine } as never)
-    await controller.create(agent, request, signal())
+    await controller.create(agent.id, request, signal())
     expect(confine).not.toHaveBeenCalled()
     expect(sandboxPolicy.resolve).not.toHaveBeenCalled()
     expect(subprocess.spawnTerminal).toHaveBeenCalledWith(expect.objectContaining({ argv: ['/bin/bash', '--noprofile', '--norc', '-i'], env: { DSH_SESSION_ID: agent.id }, graceMs: 100 }))
   })
 
   it('uses the Session working directory without requiring a sandbox provider', async () => {
-    const { controller, ctx, subprocess } = fixture()
+    const { controller, ctx, liveAgents, subprocess } = fixture()
     const agent = owner(ctx, 'workspace-session', '/another-workspace')
-    expect(controller.environment(agent, signal())).toMatchObject({ cwd: '/another-workspace' })
-    await controller.create(agent, request, signal())
+    liveAgents.set(agent.id, agent)
+    expect(await controller.environment(agent.id, signal())).toMatchObject({ cwd: '/another-workspace' })
+    await controller.create(agent.id, request, signal())
     expect(subprocess.spawnTerminal).toHaveBeenCalledWith(expect.objectContaining({ cwd: '/another-workspace' }))
   })
 
-  it.each(['subprocess', 'sandboxPolicy', 'workingDirectory'] as const)('fails clearly when the Session lacks %s', (missing) => {
-    const { controller, subprocess, sandboxPolicy, workingDirectory } = fixture()
+  it.each(['subprocess', 'sandboxPolicy', 'workingDirectory'] as const)('fails clearly when the Session lacks %s', async (missing) => {
+    const { controller, liveAgents, subprocess, sandboxPolicy, workingDirectory } = fixture()
     const isolated = new Context()
     roots.push(isolated)
     if (missing !== 'subprocess') isolated.provide('subprocess', subprocess as never)
     if (missing !== 'sandboxPolicy') isolated.provide('sandboxPolicy', sandboxPolicy as never)
     if (missing !== 'workingDirectory') isolated.provide('workingDirectory', workingDirectory as never)
-    expect(() => controller.environment(owner(isolated), signal())).toThrow(missing === 'workingDirectory'
+    const isolatedAgent = owner(isolated, 'isolated-session')
+    liveAgents.set(isolatedAgent.id, isolatedAgent)
+    await expect(controller.environment(isolatedAgent.id, signal())).rejects.toThrow(missing === 'workingDirectory'
       ? 'requires a working-directory provider' : 'requires subprocess and sandbox policy providers')
   })
 
   it('allows Agent sandbox-mode changes while retaining the same user terminal', async () => {
     const { controller, agent, ctx, subprocess, handle } = fixture()
     const mode = (mode: SandboxMode): void => { ctx.emit('session/event', agent.session, { type: 'sandbox/mode', data: { mode } } as SessionEvent) }
-    await controller.create(agent, request, signal())
+    await controller.create(agent.id, request, signal())
     for (const value of ['read-only', 'workspace-write', 'danger-full-access'] as const) {
       expect(() => { mode(value) }).not.toThrow()
       expect(controller.list(agent.id)).toMatchObject([{ id, state: 'running' }])
@@ -416,18 +424,19 @@ describe('TerminalController', () => {
 
   it('terminates committed processes when the Session effect ends', async () => {
     const { controller, agent, handle, disposeEffect } = fixture()
-    await controller.create(agent, request, signal())
+    await controller.create(agent.id, request, signal())
     await disposeEffect('terminal-controller.owner')
     expect(handle.terminate).toHaveBeenCalledOnce()
     expect(controller.list(agent.id)).toEqual([])
   })
 
   it('cleans up a Session when its real Agent plugin fiber is disposed', async () => {
-    const { controller, ctx, handle } = fixture()
+    const { controller, ctx, liveAgents, handle } = fixture()
     let agent: Agent | undefined
     const fiber = await ctx.plugin((child) => { agent = owner(child) })
     if (agent === undefined) throw new Error('Agent plugin did not load')
-    await controller.create(agent, request, signal())
+    liveAgents.set(agent.id, agent)
+    await controller.create(agent.id, request, signal())
     await fiber.dispose()
     expect(handle.terminate).toHaveBeenCalledOnce()
     expect(controller.list(agent.id)).toEqual([])
@@ -438,7 +447,7 @@ describe('TerminalController', () => {
     const allocation = Promise.withResolvers<SubprocessTerminalHandle>()
     const spawning = Promise.withResolvers<undefined>()
     subprocess.spawnTerminal.mockImplementationOnce(() => { spawning.resolve(undefined); return allocation.promise })
-    const creating = controller.create(agent, request, signal())
+    const creating = controller.create(agent.id, request, signal())
     const rejected = expect(creating).rejects.toThrow('disposed')
     await spawning.promise
     const disposing = disposeEffect('terminal-controller.processes')
@@ -447,12 +456,12 @@ describe('TerminalController', () => {
     await disposing
     expect(handle.terminate).toHaveBeenCalledOnce()
     expect(controller.list(agent.id)).toEqual([])
-    await expect(controller.create(agent, request, signal())).rejects.toThrow('controller disposed')
+    await expect(controller.create(agent.id, request, signal())).rejects.toThrow('controller disposed')
   })
 
   it('shares cleanup between the Session and Host effects while awaiting process termination', async () => {
     const { controller, agent, handle, disposeEffect } = fixture()
-    await controller.create(agent, request, signal())
+    await controller.create(agent.id, request, signal())
     const stopping = Promise.withResolvers<undefined>()
     const stopped = Promise.withResolvers<undefined>()
     const terminate = handle.terminate.getMockImplementation()
@@ -471,14 +480,14 @@ describe('TerminalController', () => {
 
   it('retains cleanup failures from both Session and Host disposal for explicit retry', async () => {
     const { controller, agent, handle, disposeEffect } = fixture()
-    await controller.create(agent, request, signal())
+    await controller.create(agent.id, request, signal())
     handle.terminate.mockRejectedValueOnce(new Error('still alive'))
     await expect(disposeEffect('terminal-controller.owner')).rejects.toThrow('Session terminal cleanup failed')
-    await expect(controller.create(agent, request, signal())).rejects.toThrow('Session owner disposed')
+    await expect(controller.create(agent.id, request, signal())).rejects.toThrow('Session owner disposed')
     handle.terminate.mockRejectedValueOnce(new Error('still alive again'))
     await expect(disposeEffect('terminal-controller.processes')).rejects.toThrow('Browser terminal cleanup failed')
     expect(controller.list(agent.id)).toHaveLength(1)
-    await controller.close(agent, id)
+    await controller.close(agent.id, id)
     expect(controller.list(agent.id)).toEqual([])
     expect(handle.terminate).toHaveBeenCalledTimes(3)
   })
@@ -488,7 +497,7 @@ describe('TerminalController', () => {
     const abort = new AbortController()
     subprocess.spawnTerminal.mockImplementationOnce(async () => { abort.abort(new Error('disconnected')); return handle })
     handle.terminate.mockRejectedValueOnce(new Error('first cleanup failed'))
-    await expect(controller.create(agent, request, abort.signal)).rejects.toThrow('cleanup failed')
+    await expect(controller.create(agent.id, request, abort.signal)).rejects.toThrow('cleanup failed')
     await disposeEffect('terminal-controller.owner')
     expect(handle.terminate).toHaveBeenCalledTimes(2)
     expect(controller.list(agent.id)).toEqual([])
@@ -613,17 +622,17 @@ it('discovers installed shells once per path, preserves default arguments, and r
     if (path === 'missing') throw missing
     return path.startsWith('/') ? path : `/bin/${path}`
   })
-  const shells = await h.controller.shells(h.agent, signal())
+  const shells = await h.controller.shells(h.agent.id, signal())
   expect(shells).toEqual([config.shell, { path: '/bin/zsh', name: 'zsh', args: ['-i'] }])
   expect(h.subprocess.spawnTerminal).not.toHaveBeenCalled()
-  await expect(h.controller.create(h.agent, { ...request, shellPath: '/bin/unlisted' }, signal())).rejects.toThrow('Selected shell is not available')
+  await expect(h.controller.create(h.agent.id, { ...request, shellPath: '/bin/unlisted' }, signal())).rejects.toThrow('Selected shell is not available')
   expect(h.subprocess.spawnTerminal).not.toHaveBeenCalled()
-  const created = await h.controller.create(h.agent, { ...request, shellPath: '/bin/zsh' }, signal())
+  const created = await h.controller.create(h.agent.id, { ...request, shellPath: '/bin/zsh' }, signal())
   expect(created.shell.path).toBe('/bin/zsh')
   expect(h.subprocess.spawnTerminal).toHaveBeenCalledWith(expect.objectContaining({ argv: ['/bin/zsh', '-i'] }))
   h.subprocess.resolveExecutable.mockRejectedValue(new Error('SSH disconnected'))
-  await expect(h.controller.shells(h.agent, signal())).rejects.toThrow('SSH disconnected')
-  expect(await h.controller.create(h.agent, { ...request, shellPath: '/bin/bash' }, signal())).toBe(created)
+  await expect(h.controller.shells(h.agent.id, signal())).rejects.toThrow('SSH disconnected')
+  expect(await h.controller.create(h.agent.id, { ...request, shellPath: '/bin/bash' }, signal())).toBe(created)
 })
 
 it('propagates optional-shell discovery transport errors and cancellation', async () => {
@@ -632,21 +641,21 @@ it('propagates optional-shell discovery transport errors and cancellation', asyn
     if (path === 'fish') throw new Error('lookup transport failed')
     return path
   })
-  await expect(h.controller.shells(h.agent, signal())).rejects.toThrow('lookup transport failed')
+  await expect(h.controller.shells(h.agent.id, signal())).rejects.toThrow('lookup transport failed')
   const cancelled = AbortSignal.abort(new Error('cancelled discovery'))
-  expect(() => h.controller.shells(h.agent, cancelled)).toThrow('cancelled discovery')
+  expect(() => h.controller.shells(h.agent.id, cancelled)).toThrow('cancelled discovery')
 })
 
 it('deduplicates Windows executable paths regardless of letter case', async () => {
   const h = fixture({ shell: { path: 'C:\\Windows\\cmd.exe', name: 'Command Prompt', args: [] }, shellCandidates: ['c:\\windows\\cmd.exe'] })
-  expect(await h.controller.shells(h.agent, signal())).toEqual([{ path: 'C:\\Windows\\cmd.exe', name: 'Command Prompt', args: [] }])
+  expect(await h.controller.shells(h.agent.id, signal())).toEqual([{ path: 'C:\\Windows\\cmd.exe', name: 'Command Prompt', args: [] }])
 })
 
 it('lists each executable name once when PATH reaches the default shell through another directory', async () => {
   const h = fixture({ shell: undefined, shellCandidates: ['zsh', 'bash'] })
   // Merged /usr: the login shell is /bin/bash, while PATH lists /usr/bin before the /bin link.
   h.subprocess.resolveExecutable.mockImplementation(async path => path.startsWith('/') ? path : `/usr/bin/${path}`)
-  expect(await h.controller.shells(h.agent, signal())).toEqual([
+  expect(await h.controller.shells(h.agent.id, signal())).toEqual([
     { path: '/bin/bash', name: 'bash', args: ['-i'] },
     { path: '/usr/bin/zsh', name: 'zsh', args: ['-i'] },
   ])
@@ -654,17 +663,17 @@ it('lists each executable name once when PATH reaches the default shell through 
 
 it('retains a known terminal without Agent resolution and fences stream admission after explicit close', async () => {
   const h = fixture()
-  await h.controller.create(h.agent, request, signal())
+  await h.controller.create(h.agent.id, request, signal())
   const abort = new AbortController()
   const held = h.controller.retain(h.agent.id, id, abort.signal)[Symbol.asyncIterator]()
   expect(await held.next()).toMatchObject({ value: { type: 'retained' } })
   expect(h.subprocess.spawnTerminal).toHaveBeenCalledOnce()
   expect(() => h.controller.retain('missing-session' as SessionId, id, signal())).toThrow('unavailable')
   const ended = held.next()
-  await h.controller.close(h.agent, id)
+  await h.controller.close(h.agent.id, id)
   expect(await ended).toMatchObject({ done: true })
   expect(() => h.controller.retain(h.agent.id, id, signal())).toThrow('unavailable')
-  await expect(h.controller.create(h.agent, request, signal())).rejects.toThrow('closed in this Session')
+  await expect(h.controller.create(h.agent.id, request, signal())).rejects.toThrow('closed in this Session')
 })
 
 it('reclaims confirmed idle processes and preserves closed identity exclusion after removing their screens', async () => {
@@ -672,14 +681,14 @@ it('reclaims confirmed idle processes and preserves closed identity exclusion af
   const h = fixture({ unattendedTimeoutMs: 100, activityPollIntervalMs: 10 })
   try {
     h.handle.inspectActivity.mockResolvedValue({ state: 'busy', revision: 0 })
-    await h.controller.create(h.agent, request, signal())
+    await h.controller.create(h.agent.id, request, signal())
     await vi.advanceTimersByTimeAsync(500)
     expect(h.handle.terminate).not.toHaveBeenCalled()
     h.handle.inspectActivity.mockResolvedValue({ state: 'idle', revision: 1 })
     await vi.advanceTimersByTimeAsync(110)
     expect(h.handle.terminate).toHaveBeenCalledOnce()
     expect(h.controller.list(h.agent.id)).toEqual([])
-    await expect(h.controller.create(h.agent, request, signal())).rejects.toThrow('closed in this Session')
+    await expect(h.controller.create(h.agent.id, request, signal())).rejects.toThrow('closed in this Session')
     expect(h.subprocess.spawnTerminal).toHaveBeenCalledOnce()
   } finally {
     await h.ctx.fiber.dispose()
@@ -695,10 +704,10 @@ it.each(['allocation', 'committed'] as const)('retains failed %s cleanup, report
     if (phase === 'allocation') {
       const abort = new AbortController()
       h.subprocess.spawnTerminal.mockImplementationOnce(async () => { abort.abort(new Error('disconnected during spawn')); return h.handle })
-      await expect(h.controller.create(h.agent, request, abort.signal)).rejects.toThrow('cleanup failed')
+      await expect(h.controller.create(h.agent.id, request, abort.signal)).rejects.toThrow('cleanup failed')
     } else {
       h.handle.inspectActivity.mockResolvedValue({ state: 'idle', revision: 1 })
-      await h.controller.create(h.agent, request, signal())
+      await h.controller.create(h.agent.id, request, signal())
       await vi.advanceTimersByTimeAsync(100)
     }
     expect(h.controller.list(h.agent.id)).toHaveLength(1)
@@ -719,17 +728,17 @@ it('classifies missing and closing terminal identities for localized recovery ac
   const h = fixture()
   expect(() => attachController(h.agent, id, signal()))
     .toThrow(expect.objectContaining({ code: 'terminal/unavailable' }))
-  await h.controller.create(h.agent, request, signal())
+  await h.controller.create(h.agent.id, request, signal())
   h.handle.terminate.mockRejectedValueOnce(new Error('cleanup pending'))
-  await expect(h.controller.close(h.agent, id)).rejects.toThrow('cleanup pending')
+  await expect(h.controller.close(h.agent.id, id)).rejects.toThrow('cleanup pending')
   expect(() => attachController(h.agent, id, signal()))
     .toThrow(expect.objectContaining({ code: 'terminal/unavailable' }))
-  await expect(h.controller.create(h.agent, request, signal())).rejects.toMatchObject({ code: 'terminal/unavailable' })
+  await expect(h.controller.create(h.agent.id, request, signal())).rejects.toMatchObject({ code: 'terminal/unavailable' })
 })
 
 it('publishes the carrier input window in the attachment snapshot', async () => {
   const { controller, agent } = fixture()
-  await controller.create(agent, request, signal())
+  await controller.create(agent.id, request, signal())
   const abort = new AbortController()
   const window = { maxBytes: 512, frameOverheadBytes: 76 }
   const frames = attachController(agent, id, abort.signal, inputChannel<TerminalInput>().source, window)[Symbol.asyncIterator]()
@@ -752,7 +761,7 @@ function attachController(
     uplink: <In>() => input as AsyncIterable<In>,
     uplinkWindow,
   }
-  return agent.ctx.extend({ invocation }).terminalController.attach(agent, terminalId, signal)
+  return agent.ctx.extend({ invocation }).terminalController.attach(agent.id, terminalId, signal)
 }
 
 describe('Agent terminals', () => {
@@ -881,8 +890,8 @@ describe('Agent terminals', () => {
     const { ctx, controller, agent, subprocess } = fixture()
     withSandbox(ctx)
     subprocess.spawnTerminal.mockImplementation(async () => fakeHandle().checked)
-    await controller.create(agent, request, signal())
-    await controller.create(agent, { ...request, id: 'second' as WebTerminalId }, signal())
+    await controller.create(agent.id, request, signal())
+    await controller.create(agent.id, { ...request, id: 'second' as WebTerminalId }, signal())
     await expect(controller.openForAgent(agent, agentRequest, signal())).rejects.toMatchObject({ code: 'terminal/limit-reached', details: { limit: 2 } })
   })
 
@@ -961,7 +970,7 @@ describe('Agent terminals', () => {
     expect(terminal.read({ offset: 0, count: 10, maxBytes: 100 })).toMatchObject({ text: '', totalLines: 1 })
     const revision = terminal.revision
     const changed = terminal.changed(revision, signal())
-    controller.rename(agent, terminal.id, 'server')
+    controller.rename(agent.id, terminal.id, 'server')
     expect(await changed).toBeGreaterThan(revision)
     await terminal.close()
     expect(handle.terminate).toHaveBeenCalledOnce()
@@ -970,7 +979,7 @@ describe('Agent terminals', () => {
 
   it('reads and observes any terminal of the Session but not another Session', async () => {
     const { controller, agent, handle, ctx } = fixture()
-    await controller.create(agent, request, signal())
+    await controller.create(agent.id, request, signal())
     handle.inspectActivity.mockResolvedValue({ state: 'busy', revision: 3 })
     expect(await controller.readScreen(agent, id, { offset: 0, count: 5, maxBytes: 100 })).toMatchObject({ text: '', totalLines: 1 })
     expect(await controller.inspectActivity(agent, id)).toBe('busy')
@@ -985,7 +994,7 @@ describe('Agent terminals', () => {
     expect((await roster.next()).value).toEqual([])
     const terminal = await controller.openForAgent(agent, agentRequest, signal())
     expect((await roster.next()).value).toEqual([expect.objectContaining({ id: terminal.id, origin: 'agent' })])
-    controller.rename(agent, terminal.id, 'server')
+    controller.rename(agent.id, terminal.id, 'server')
     expect((await roster.next()).value).toEqual([expect.objectContaining({ title: 'server' })])
     await terminal.close()
     expect((await roster.next()).value).toEqual([])
@@ -1009,7 +1018,7 @@ it('wakes a waiting roster consumer and keeps other watchers when one stops', as
   second.abort()
   expect(await b.next()).toEqual({ done: true, value: undefined })
   const next = a.next()
-  controller.rename(agent, terminal.id, 'still watched')
+  controller.rename(agent.id, terminal.id, 'still watched')
   expect((await next).value).toEqual([expect.objectContaining({ title: 'still watched' })])
   first.abort()
   expect(await a.next()).toEqual({ done: true, value: undefined })
@@ -1033,4 +1042,35 @@ it.skipIf(process.platform === 'win32')('runs a command typed by the agent in a 
     await ctx.fiber.dispose()
     await rm(cwd, { recursive: true, force: true })
   }
+})
+
+it('opens, attaches, renames and closes user terminals without a live Agent', async () => {
+  const { ctx, controller, subprocess } = fixture()
+  const draftSession = 'draft-session' as SessionId
+  const disposeResolver = controller.registerDirectoryResolver(async sessionId => (
+    sessionId === draftSession ? '/draft-workspace' : undefined
+  ))
+  try {
+    expect(await controller.environment(draftSession, signal())).toMatchObject({ cwd: '/draft-workspace' })
+    expect(await controller.shells(draftSession, signal())).toContainEqual({ path: '/bin/bash', name: 'bash', args: ['--noprofile', '--norc', '-i'] })
+    const created = await controller.create(draftSession, request, signal())
+    expect(created).toMatchObject({ id, cwd: '/draft-workspace', state: 'running', origin: 'user', control: 'user' })
+    expect(subprocess.spawnTerminal).toHaveBeenCalledWith(expect.objectContaining({ cwd: '/draft-workspace', env: { DSH_SESSION_ID: draftSession } }))
+    controller.rename(draftSession, id, 'standalone shell')
+    expect(controller.list(draftSession)).toMatchObject([{ id, title: 'standalone shell' }])
+    const invocation: RemoteInvocation = {
+      request: { namespace: 'terminal', method: 'attach', args: {} }, service: 'terminalController', signal: signal(),
+      peer: { id: 'test-peer' as PeerId, ctx, principal: { kind: 'owner' }, interactions: 'answer', signal: signal(), dispose: async () => {} },
+      uplink: <In>() => inputChannel<TerminalInput>().source as AsyncIterable<In>,
+    }
+    const stream = ctx.extend({ invocation }).terminalController.attach(draftSession, id, signal())[Symbol.asyncIterator]()
+    try {
+      expect(await stream.next()).toMatchObject({ done: false, value: { type: 'snapshot', info: { id, title: 'standalone shell' } } })
+    } finally { await stream.return?.() }
+    await controller.close(draftSession, id)
+    expect(controller.list(draftSession)).toEqual([])
+  } finally {
+    disposeResolver()
+  }
+  expect(await controller.environment('unknown-session' as SessionId, signal())).toMatchObject({ cwd: '/workspace' })
 })

@@ -296,6 +296,20 @@ export class SessionController extends TypertRemoteService {
       if ('error' in result) throw result.error
       return result.agent
     }), 'session-controller: file-upload Agent resolver')
+    ctx.inject(['workingDirectory'], (workingDirectoryCtx) => {
+      workingDirectoryCtx.effect(() => workingDirectoryCtx.workingDirectory.registerSessionDirectoryObserver(async (sessionId, signal) => {
+        try {
+          using observation = await this.observe(sessionId, signal)
+          let cwd = observation.header.cwd
+          for (const event of observation.events) {
+            if (event.type === 'working-directory/change') cwd = event.data.cwd
+          }
+          return cwd
+        } catch {
+          return undefined
+        }
+      }), 'session-controller: working-directory observer')
+    })
     this.controlState = new SessionControlController(ctx)
     // Registered before history so reverse-order teardown closes every
     // follower before waiting for already-admitted promotions.

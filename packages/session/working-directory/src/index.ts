@@ -10,7 +10,7 @@ import { z as zod } from 'zod'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type {} from '@deepseek-ai/dsh-fs'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
-import type { Session } from '@deepseek-ai/dsh-session'
+import type { Session, SessionId } from '@deepseek-ai/dsh-session'
 import type { ProjectionHandle } from '@deepseek-ai/dsh-session-projection'
 import type {} from '@deepseek-ai/dsh-system-prompt'
 import { WorkingDirectoryError } from './error.ts'
@@ -85,6 +85,7 @@ export class WorkingDirectoryService extends Service {
   private readonly pending = new WeakMap<Session, Promise<void>>()
   private readonly operations = new Set<Promise<unknown>>()
   private readonly lifecycle = new AbortController()
+  private sessionDirectoryObserver: ((sessionId: SessionId, signal?: AbortSignal) => Promise<string | undefined>) | undefined
 
   private workingDirectoryProjectionHandle!: ProjectionHandle<string | null>
 
@@ -140,6 +141,31 @@ export class WorkingDirectoryService extends Service {
    */
   get(session: Session): string {
     return this.workingDirectoryProjectionHandle.stateOf(session) ?? this.defaultDirectory
+  }
+
+  /**
+   * Register a read-only directory lookup for Sessions without a live Agent (drafts and offline history).
+   * @param observer - returns the Session's effective directory without activating an Agent, or undefined.
+   * @returns a disposer that removes this observer.
+   */
+  registerSessionDirectoryObserver(
+    observer: (sessionId: SessionId, signal?: AbortSignal) => Promise<string | undefined>,
+  ): () => void {
+    this.sessionDirectoryObserver = observer
+    return () => { if (this.sessionDirectoryObserver === observer) this.sessionDirectoryObserver = undefined }
+  }
+
+  /**
+   * Resolve a Session's effective directory without requiring a live Agent.
+   * @param sessionId - Session identity, including unexecuted drafts and offline history.
+   * @param signal - cancellation signal.
+   * @returns the observed Session directory, or the deployment default when unavailable.
+   */
+  async resolveForSession(sessionId: SessionId, signal?: AbortSignal): Promise<string> {
+    signal?.throwIfAborted()
+    const observed = await this.sessionDirectoryObserver?.(sessionId, signal)
+    signal?.throwIfAborted()
+    return observed ?? this.defaultDirectory
   }
 
   /**
