@@ -1585,7 +1585,9 @@ export function WorkspaceBrowser({
                   onSessionRevealed={acknowledgeSessionReveal}
                   pinnedSection={presentation.layout === 'cards'
                     ? <PinnedSessions cards={cards} currentId={mainSessionId} onOpen={guardedOpen}
-                      renderSlot={renderSlot} onReorder={actions.setPinnedOrder} t={t} />
+                      renderSlot={renderSlot} renderFactorySlot={renderFactorySlot}
+                      useContextMenu={useContextMenu} useContextMenuTarget={useContextMenuTarget}
+                      onReorder={actions.setPinnedOrder} t={t} />
                     : undefined}
                   home={home}
                   t={t}

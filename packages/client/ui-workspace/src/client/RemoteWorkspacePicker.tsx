@@ -5,11 +5,11 @@ import type { ExternalWorkspaceCatalog, ExternalWorkspaceHostId } from './presen
 import type { WorkspacePickerProps } from './contract/slots.ts'
 import css from './ExternalWorkspacePicker.module.css'
 
-function systemName(platform?: string): string {
+function systemName(t: WorkspacePickerProps['t'], platform?: string): string {
   switch (platform) {
-    case 'win32': return 'Windows'
-    case 'darwin': return 'macOS'
-    case 'linux': return 'Linux'
+    case 'win32': return t('remote.system.windows')
+    case 'darwin': return t('remote.system.macos')
+    case 'linux': return t('remote.system.linux')
     default: return platform ?? ''
   }
 }
@@ -38,12 +38,12 @@ export function RemoteWorkspacePicker({ catalog, hostId: initialHostId, onLocal,
       <div className={css.hostChoices}>
         <Button variant="outline" className={css.hostChoice} onClick={onLocal}>
           <span className={css.hostName}>{catalog.localHost?.name ?? t('remote.currentMachine')}</span>
-          <span className={css.hostDetails}>{[systemName(catalog.localHost?.platform), t('remote.currentMachine')].filter(Boolean).join(' · ')}</span>
+          <span className={css.hostDetails}>{[systemName(t, catalog.localHost?.platform), t('remote.currentMachine')].filter(Boolean).join(' · ')}</span>
         </Button>
         {catalog.hosts.map(item => <Button key={item.id} variant="outline" className={css.hostChoice} disabled={!item.online || !item.canAdd}
           onClick={() => { setHostId(item.id) }}>
           <span className={css.hostName}>{item.name}</span>
-          <span className={css.hostDetails}>{[systemName(item.platform), t('remote.remoteMachine'),
+          <span className={css.hostDetails}>{[systemName(t, item.platform), t('remote.remoteMachine'),
             item.hostname !== item.name ? item.hostname : undefined, item.address,
             !item.online ? t('remote.offline') : !item.canAdd ? t('remote.notConfigured') : undefined].filter(Boolean).join(' · ')}</span>
         </Button>)}

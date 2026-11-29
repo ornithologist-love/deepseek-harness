@@ -84,14 +84,19 @@ export function pinnedCards(
  * @param props.t - Workspace-browser translation seat.
  * @returns the section, or nothing when no card renders.
  */
-export function PinnedSessions({ cards, currentId, onOpen, renderSlot, onReorder, t }: {
+export function PinnedSessions({
+  cards, currentId, onOpen, renderSlot, renderFactorySlot, useContextMenu, useContextMenuTarget, onReorder, t,
+}: {
   cards: readonly PinnedCard[]
   currentId: string | undefined
   onOpen: (id: SessionId) => void
   onReorder: (order: readonly SessionId[]) => void
   t: WorkspaceBrowserProps['t']
-} & PropsRenderSlots<'sidebar.workspaces.session.row.action'>) {
+} & Pick<WorkspaceBrowserProps, 'renderFactorySlot' | 'useContextMenu' | 'useContextMenuTarget'>
+  & PropsRenderSlots<'sidebar.workspaces.session.row.action'>) {
   const [drag, setDrag] = useState<{ id: SessionId; over?: { id: SessionId; half: 'before' | 'after' } } | null>(null)
+  const { getTriggerProps } = useContextMenu()
+  const menuSessionId = useContextMenuTarget(target => target?.kind === 'session' ? target.value.sessionId : undefined)
   if (cards.length === 0) return null
   const now = Date.now()
   const commit = (): void => {
@@ -103,25 +108,28 @@ export function PinnedSessions({ cards, currentId, onOpen, renderSlot, onReorder
     ids.splice(over.half === 'before' ? index : index + 1, 0, drag.id)
     onReorder(ids)
   }
-  return (
+  return (<>
     <section className={css.pinnedSection} aria-label={t('section.pinnedSessions')}>
       <div className={css.pinnedLabel}>{t('section.pinnedSessions')}</div>
       {cards.map((card) => {
         const marker = drag?.over?.id === card.id ? drag.over.half : undefined
+        const target = { kind: 'session' as const, value: { sessionId: card.id, displayTitle: card.title } }
         return (
           <div
             key={card.id}
             role="button"
-            tabIndex={0}
             aria-selected={card.id === currentId}
             data-row-key={`pinned:${card.id}`}
-            className={clsx(css.pinnedCard, marker === 'before' && css.pinnedDropBefore, marker === 'after' && css.pinnedDropAfter)}
+            className={clsx(
+              css.pinnedCard, menuSessionId === card.id && css.pinnedMenuOpen,
+              marker === 'before' && css.pinnedDropBefore, marker === 'after' && css.pinnedDropAfter,
+            )}
             onClick={() => { onOpen(card.id) }}
-            onKeyDown={(e) => {
+            {...getTriggerProps(target, { onKeyDown: (e) => {
               if (e.target !== e.currentTarget || (e.key !== 'Enter' && e.key !== ' ')) return
               e.preventDefault()
               onOpen(card.id)
-            }}
+            } })}
             draggable
             onDragStart={(e) => {
               e.dataTransfer.effectAllowed = 'move'
@@ -154,11 +162,19 @@ export function PinnedSessions({ cards, currentId, onOpen, renderSlot, onReorder
               </span>
             )}
             <span className={css.pinnedCardUnpin} onClick={(e) => { e.stopPropagation() }}>
+              {renderFactorySlot('contextMenu.button', {
+                target,
+                label: t('actions.session.aria', { name: card.title || t('session.untitled') }),
+                className: css.pinnedCardMenuButton,
+              })}
               {renderSlot('sidebar.workspaces.session.row.action', { sessionId: card.id, displayTitle: card.title })}
             </span>
           </div>
         )
       })}
     </section>
-  )
+    {/* Pinned cards sit inside the Workspace tree; this label restarts the
+        Workspace list below them so the two groups read as separate sections. */}
+    <div className={css.pinnedLabel}>{t('section.projects')}</div>
+  </>)
 }

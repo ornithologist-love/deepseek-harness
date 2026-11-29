@@ -641,8 +641,8 @@
   gap: 3px;
   padding: 8px 10px 9px;
   border-radius: var(--dsw-radius-md);
-  background: var(--dsw-alias-fill-tsp-secondary);
-  border: 1px solid transparent;
+  background: var(--dsw-alias-bg-layer-2);
+  border: 1px solid var(--dsw-alias-border-l2);
   cursor: pointer;
   text-align: left;
   color: var(--dsw-alias-label-primary);
@@ -652,12 +652,12 @@
 .pinnedCard:focus-visible { box-shadow: 0 0 0 2px var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary)); }
 
 @media (hover: hover) {
-  .pinnedCard:hover { background: var(--dsw-alias-interactive-bg-hover); }
+  .pinnedCard:hover { background: var(--dsw-alias-interactive-bg-hover-solid); }
 }
 
 .pinnedCard[aria-selected='true'] {
-  background: var(--dsw-alias-interactive-bg-selected, var(--dsw-alias-interactive-bg-hover));
-  border-color: var(--dsw-alias-border-l3, transparent);
+  background: var(--dsw-alias-interactive-bg-hover-solid);
+  border-color: var(--dsw-alias-border-l4);
 }
 
 .pinnedCardTop {
@@ -721,6 +721,35 @@
   display: none;
   gap: 2px;
 }
+
+.pinnedCardMenuButton {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border: none;
+  border-radius: var(--dsw-radius-xs);
+  padding: 0;
+  background: transparent;
+  cursor: pointer;
+  color: var(--dsw-alias-label-tertiary);
+}
+
+.pinnedCardMenuButton:focus-visible { outline-offset: -2px; }
+
+@media (hover: hover) {
+  .pinnedCardMenuButton:hover {
+    color: var(--dsw-alias-label-primary);
+    background: var(--dsw-alias-interactive-bg-hover);
+  }
+}
+
+.pinnedCard.pinnedMenuOpen .pinnedCardUnpin,
+.pinnedCard:focus-within .pinnedCardUnpin { display: flex; }
+.pinnedCard.pinnedMenuOpen .pinnedCardTime,
+.pinnedCard:focus-within .pinnedCardTime { visibility: hidden; }
 
 @media (hover: hover) {
   .pinnedCard:hover .pinnedCardUnpin { display: flex; }
