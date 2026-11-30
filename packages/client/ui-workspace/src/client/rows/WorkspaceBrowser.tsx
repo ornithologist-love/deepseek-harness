@@ -1179,7 +1179,7 @@ export function WorkspaceBrowser({
     if (presentation.layout !== 'cards') return []
     const icons = new Map(presentation.items.flatMap(item => item.icon === undefined ? [] : [[item.workspaceId, item.icon] as const]))
     return pinnedCards(pinnedCardOrder(pinnedSessionIds, pinnedOrder), list, new Set(archivedSessionIds), workspaces, icons,
-      id => sessionStatuses.get(id)?.running ?? list.byId[id]?.running === true)
+      sessionStatuses)
   }, [presentation.layout, presentation.items, pinnedSessionIds, pinnedOrder, list, archivedSessionIds, workspaces, sessionStatuses])
   // The query outlives the tree and the input (both wide-only) so collapsing
   // does not silently drop an in-progress filter.

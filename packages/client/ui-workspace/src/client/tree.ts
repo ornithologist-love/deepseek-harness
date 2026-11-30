@@ -385,7 +385,17 @@ function runningChildCount(list: SessionListState, parentId: SessionId, statuses
   ) ?? 0
 }
 
-function sessionNode(
+/**
+ * Build the presented node of one Session: the same status facts (live run, child runs, unread
+ * completion, pending interaction) every Session row shows.
+ * @param s - the Session summary.
+ * @param list - Session list snapshot, for child-run counts.
+ * @param statuses - live Session statuses.
+ * @param pinned - pin set.
+ * @param archived - archive set.
+ * @returns the Session node.
+ */
+export function sessionNode(
   s: SessionSummary,
   list: SessionListState,
   statuses: SessionStatuses,

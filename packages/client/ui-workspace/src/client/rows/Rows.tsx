@@ -424,7 +424,7 @@ interface SessionStatus {
  * Session status presentation; pending interaction is primary and live activity
  * outranks completion reminders.
  */
-function sessionStatuses(
+export function sessionStatuses(
   node: Pick<SessionNode, 'pendingInteraction' | 'running' | 'runningSubagentCount' | 'completed'>,
   t: RowTranslate,
 ): readonly [SessionStatus, ...SessionStatus[]] {
@@ -477,7 +477,7 @@ function sessionStatuses(
 }
 
 /** Primary status dot plus every status's screen-reader label, shared by the search and session rows. */
-function SessionStatusDots({ statuses }: { statuses: readonly [SessionStatus, ...SessionStatus[]] }) {
+export function SessionStatusDots({ statuses }: { statuses: readonly [SessionStatus, ...SessionStatus[]] }) {
   return (
     <>
       <StateDot state={statuses[0].state} />

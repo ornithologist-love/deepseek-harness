@@ -6,16 +6,16 @@
  */
 import { useState } from 'react'
 import clsx from 'clsx'
-import {
-  IconFolderCloseRegular, StateDot,
-} from '@deepseek-ai/dsh-client-ui-primitives'
+import { IconFolderCloseRegular } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { SessionListState } from '@deepseek-ai/dsh-api-session-controller/client'
 import type { WorkspaceId } from '@deepseek-ai/dsh-api-workspace-controller/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
+import type { SessionStatusSnapshot } from '@deepseek-ai/dsh-client-ui-session/client'
 import type { PropsRenderSlots } from '@deepseek-ai/dsh-client-ui-slots'
 import type { WorkspaceBrowserProps } from '../contract/slots.ts'
 import type { WorkspacePresentationIcon } from '../presentation.ts'
-import { timeLabel } from './Rows.tsx'
+import { SessionStatusDots, sessionStatuses, timeLabel } from './Rows.tsx'
+import { sessionNode, type SessionNode } from '../tree.ts'
 import css from './WorkspaceBrowser.module.css'
 
 /** One pinned Session as the card list renders it. */
@@ -23,7 +23,8 @@ export interface PinnedCard {
   readonly id: SessionId
   readonly title: string
   readonly updatedAt: number
-  readonly running: boolean
+  /** Live run, child runs, unread completion and pending interaction, as Session rows show them. */
+  readonly status: Pick<SessionNode, 'pendingInteraction' | 'running' | 'runningSubagentCount' | 'completed'>
   readonly workspaceTitle: string | undefined
   readonly workspaceIcon: WorkspacePresentationIcon | undefined
 }
@@ -48,7 +49,7 @@ export function pinnedCardOrder(pinnedSessionIds: readonly SessionId[], saved: r
  * @param archived - archive set.
  * @param workspaces - Workspace membership and display titles.
  * @param icons - presentation icon per Workspace id.
- * @param running - live running state per Session id.
+ * @param statuses - live Session statuses.
  * @returns the cards to render.
  */
 export function pinnedCards(
@@ -57,8 +58,9 @@ export function pinnedCards(
   archived: ReadonlySet<SessionId>,
   workspaces: readonly { readonly workspaceId: WorkspaceId; readonly title: string; readonly sessionIds: readonly SessionId[] }[],
   icons: ReadonlyMap<WorkspaceId, WorkspacePresentationIcon>,
-  running: (id: SessionId) => boolean,
+  statuses: SessionStatusSnapshot,
 ): PinnedCard[] {
+  const none = new Set<SessionId>()
   return order.flatMap((id) => {
     const summary = list.byId[id]
     if (summary === undefined || summary.blank || archived.has(id)) return []
@@ -67,7 +69,7 @@ export function pinnedCards(
       id,
       title: summary.title?.trim() ?? '',
       updatedAt: summary.updatedAt,
-      running: running(id),
+      status: sessionNode(summary, list, statuses, none, none),
       workspaceTitle: workspace?.title,
       workspaceIcon: workspace === undefined ? undefined : icons.get(workspace.workspaceId),
     }]
@@ -114,6 +116,8 @@ export function PinnedSessions({
       {cards.map((card) => {
         const marker = drag?.over?.id === card.id ? drag.over.half : undefined
         const target = { kind: 'session' as const, value: { sessionId: card.id, displayTitle: card.title } }
+        const statuses = sessionStatuses(card.status, t)
+        const primary = statuses[0]
         return (
           <div
             key={card.id}
@@ -147,9 +151,9 @@ export function PinnedSessions({
             onDragEnd={() => { if (drag !== null) commit() }}
           >
             <span className={css.pinnedCardTop}>
-              {card.running && <StateDot state="ongoing" />}
+              {primary.state !== 'idle' && <SessionStatusDots statuses={statuses} />}
               <span className={css.pinnedCardTitle}>{card.title || t('session.untitled')}</span>
-              <span className={css.pinnedCardTime}>{timeLabel(card.updatedAt, now, t)}</span>
+              <span className={css.pinnedCardTime}>{primary.trailingLabel ?? timeLabel(card.updatedAt, now, t)}</span>
             </span>
             {card.workspaceTitle !== undefined && (
               <span className={css.pinnedCardMeta}>
