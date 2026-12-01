@@ -31,6 +31,8 @@ interface StagedFileUpload {
 
 /** Resolve or resume the ordinary Agent that owns one Session identity. */
 export type AgentResolver = (sessionId: SessionId) => Promise<Agent>
+/** Authorize uploads for a live child Session whose origin normally reserves it for delegation. */
+export type ChildUploadPolicy = (agent: Agent) => boolean
 /** Authorize composer intake for a Session that has no Agent yet. */
 export type SessionUploadValidator = (sessionId: SessionId) => Promise<void>
 
@@ -64,7 +66,10 @@ export class FileUploads extends TypertRemoteService {
   // Inside a method called through `ctx.fileUploads`, Cordis returns a new proxy
   // for every function-valued property read from `this`, so `===` against the
   // registered resolver would always be false; a plain object is returned as is.
-  private readonly agentResolution: { resolver: AgentResolver | undefined } = { resolver: undefined }
+  private readonly agentResolution: {
+    resolver: AgentResolver | undefined
+    canUploadChild?: ChildUploadPolicy
+  } = { resolver: undefined }
   private readonly sessionValidation: { validator: SessionUploadValidator | undefined } = { validator: undefined }
   /** Receipts accepted before activation, adopted by the Session's first Agent. */
   private readonly pendingFiles = new Map<SessionId, Map<FileUploadReceiptId, StagedFileUpload>>()
@@ -109,13 +114,18 @@ export class FileUploads extends TypertRemoteService {
   /**
    * Register the ordinary-Session resolver used when a raw upload addresses a cold Session.
    * @param resolve - resolver that returns the exact live Agent or throws a Remote error.
+   * @param canUploadChild - optional exception for Host-identified user conversations.
    * @returns disposer removing this resolver.
    */
-  registerAgentResolver(resolve: AgentResolver): () => void {
+  registerAgentResolver(resolve: AgentResolver, canUploadChild?: ChildUploadPolicy): () => void {
     if (this.agentResolution.resolver !== undefined) throw new Error('file-upload: Agent resolver is already registered')
     this.agentResolution.resolver = resolve
+    if (canUploadChild !== undefined) this.agentResolution.canUploadChild = canUploadChild
     return () => {
-      if (this.agentResolution.resolver === resolve) this.agentResolution.resolver = undefined
+      if (this.agentResolution.resolver === resolve) {
+        this.agentResolution.resolver = undefined
+        delete this.agentResolution.canUploadChild
+      }
     }
   }
 
@@ -284,6 +294,7 @@ export class FileUploads extends TypertRemoteService {
 
   /** Stage one stored upload under a new receipt for the Agent's exact Session. */
   private stage(agent: Agent, attachment: StagedAttachment): FileUploadReceiptId {
+    this.assertOrdinaryAgent(agent)
     if (this.ctx.agents.get(agent.id) !== agent) {
       throw new RemoteError(
         'session/not-found',
@@ -321,7 +332,7 @@ export class FileUploads extends TypertRemoteService {
   }
 
   private assertOrdinaryAgent(agent: Agent): void {
-    if (agent.session.header.origin === 'subagent') {
+    if (agent.session.header.origin === 'subagent' && this.agentResolution.canUploadChild?.(agent) !== true) {
       throw new RemoteError(
         'subagent/attachment-invalid' as never,
         'subagent conversations do not accept file uploads',

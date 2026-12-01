@@ -27,6 +27,7 @@ import { ConversationMainPanel } from '../src/client/skeleton/ConversationMainPa
 import { ConversationSession, ConversationSessionHeader } from '../src/client/skeleton/ConversationSession.tsx'
 import { conversationPhase } from '../src/client/contract/snapshot.ts'
 import { HeroShell } from '../src/client/skeleton/EmptyHero.tsx'
+import type { HeroShellProps } from '../src/client/skeleton/EmptyHero.tsx'
 import './control-row-dom.ts'
 import { InputBar } from '../src/client/skeleton/InputBar.tsx'
 import type { InputBarProps } from '../src/client/skeleton/InputBar.tsx'
@@ -43,10 +44,10 @@ const useResource = (() => ({ status: 'none' as const, value: undefined, failure
 
 const FactoryViewsTestContext = createContext<ConversationViewsProps | undefined>(undefined)
 
-function StableConversationViews() {
+function StableConversationViews({ hideInheritedSeed }: Pick<ConversationViewsProps, 'hideInheritedSeed'>) {
   const props = useContext(FactoryViewsTestContext)
   if (props === undefined) throw new Error('Factory views test context is missing')
-  return <>{props.renderSlot('conversation.session', {})}</>
+  return <>{props.renderSlot('conversation.session', hideInheritedSeed === true ? { hideInheritedSeed } : {})}</>
 }
 
 // jsdom implements no Range geometry (Lexical's scroll-into-view measures the
@@ -152,6 +153,8 @@ function mount(
     entryActions?: boolean
     /** Isolate header capability checks from the composer's required layout observers. */
     headerOnly?: boolean
+    /** Exercise a concrete occurrence through the same Factory and view slots. */
+    content?: ConversationContentInputProps
   } = {},
 ) {
   const sessionId = 'sessionId' in options ? options.sessionId : SID
@@ -272,6 +275,7 @@ function mount(
     if (key === 'conversation.session') {
       return (
         <ConversationSession
+          {...owner}
           sessionId={SID}
           SessionProvider={({ children }) => children}
           useSession={useSession}
@@ -297,6 +301,9 @@ function mount(
           openView={(view, focus) => { store.actions.openView(view, focus) }}
         />
       )
+    }
+    if (key === 'conversation.view') {
+      return <div data-testid={`view-${opts?.only ?? key}`} data-hide-inherited-seed={'hideInheritedSeed' in owner ? '' : undefined} />
     }
     if (key === 'conversation.composer.bar') {
       // The real entry, mounted the way the outlet composes it: standard kit
@@ -333,6 +340,7 @@ function mount(
           useLexicon={bindSnapshotSelector(wiring.lexicon)}
           useMenuLauncher={bindSnapshotSelector(createSnapshotStore<string | null>(null))}
           stop={stop}
+          compact={undefined}
           t={t}
           renderSlot={((key: string, seatOwner: object, seatOpts?: { fallback?: ReactNode }) => {
             // The bar's own seats: recorded so a case can assert what share
@@ -395,7 +403,7 @@ function mount(
     )) as ConversationContentProps['useFactorySlot']
     return (
       <FactoryViewsTestContext.Provider value={common}>
-        <ConversationContent {...({ ...common, ...runtimeProps, ...input, useFactorySlot })} />
+        <ConversationContent {...({ ...common, ...runtimeProps, ...input, ...options.content, useFactorySlot })} />
       </FactoryViewsTestContext.Provider>
     )
   }) as ConversationSlotProps['renderFactorySlot']
@@ -450,6 +458,19 @@ describe('Hero chrome', () => {
 })
 
 describe('ConversationRoot resident composer', () => {
+  it.each([
+    { variant: 'embedded', hideInheritedSeed: true, hidden: true },
+    { variant: 'embedded', hidden: false },
+    { variant: 'main', hideInheritedSeed: true, hidden: false },
+  ] as const)('passes seed visibility only from an opted-in embedded occurrence ($variant, $hidden)', ({ hidden, ...input }) => {
+    const { view, seatOwners } = mount(sessionSnapshotOf({ blank: false, openState: 'open' }), undefined, undefined, {
+      content: { ...input, phase: 'active', hero: false },
+    })
+    expect(view.getByTestId('view-chat').hasAttribute('data-hide-inherited-seed')).toBe(hidden)
+    expect(view.getByRole('textbox')).toBeTruthy()
+    expect(seatOwners.some(({ key }) => key === 'conversation.input.model')).toBe(true)
+  })
+
   it('keeps global header navigation without selecting a Session', () => {
     const b = mount(sessionSnapshotOf(), [], undefined, { sessionId: undefined })
     expect(b.view.container.querySelector('header')).not.toBeNull()

@@ -44,10 +44,15 @@ export class HistoryController {
   async events(request: SessionPageRequest, signal: AbortSignal): Promise<SessionEventsPage> {
     const spec = resolveHistoryRequest(request)
     try {
-      return await this.usingObservation({ sessionId: addressId(request.address), projection: request.address.kind === 'subagent' }, signal, (observation) => {
+      const sessionId = addressId(request.address)
+      const read = (observation: SessionObservation) => {
         validateObservationAddress(request.address, observation)
         return history(observation, spec)
-      })
+      }
+      return await this.usingObservation({ sessionId, projection: request.address.kind === 'subagent' }, signal, observation =>
+        request.address.kind === 'session' && observation.header.origin === 'subagent'
+          ? this.usingObservation({ sessionId, projection: true }, signal, read)
+          : read(observation))
     } catch (error: unknown) {
       if (remoteErrorOf(error)?.code === 'session/not-found') rejectNotFound(request.address)
       throw error
@@ -208,7 +213,7 @@ export class HistoryController {
  */
 export function validateObservationAddress(address: SessionAddress, observation: SessionObservation): void {
   if (observation.header.cwd === undefined) rejectNotFound(address)
-  validateAddress(address, observation.header, observation.inheritedEventCount, observation.projections)
+  validateAddress(address, observation)
 }
 
 /**

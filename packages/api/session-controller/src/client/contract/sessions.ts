@@ -35,6 +35,8 @@ export interface SessionReference extends Disposable {
 /** Consumer identity and optional cancellation of one acquisition waiter. */
 export interface SessionRetainOptions {
   readonly source: SessionReferenceSource
+  /** Open a plugin-created side chat by id using ordinary transport; the Host verifies its durable seed identity. */
+  readonly sidechat?: boolean
   readonly signal?: AbortSignal | undefined
 }
 

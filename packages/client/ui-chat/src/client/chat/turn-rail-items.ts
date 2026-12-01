@@ -58,16 +58,18 @@ function outlineEntries(outline: unknown): readonly unknown[] {
  * through. Result ascends by turn.
  * @param loaded - loaded-window rail items (timeline order).
  * @param outline - `turnOutline` projection value, treated as wire data.
- * @returns every known turn, ascending; a stable empty array when none.
+ * @param inheritedEnd - inclusive seed cut, or null/undefined for the full outline.
+ * @returns every visible turn, ascending; a stable empty array when none.
  */
 export function mergeTurnRailItems(
   loaded: readonly TurnNavigationItem[],
   outline: unknown,
+  inheritedEnd?: number | null,
 ): readonly TurnRailItem[] {
   const byTurn = new Map<number, TurnRailItem>()
   for (const raw of outlineEntries(outline)) {
     const entry = outlineEntry(raw)
-    if (entry === undefined) continue
+    if (entry === undefined || (inheritedEnd != null && entry.seq <= inheritedEnd)) continue
     byTurn.set(entry.turn, {
       turn: entry.turn,
       prompt: entry.prompt,

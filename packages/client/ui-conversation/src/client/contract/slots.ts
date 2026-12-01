@@ -231,7 +231,7 @@ declare module '@deepseek-ai/dsh-client-ui-slots' {
     'conversation.session': {
       kind: 'single'
       scope: 'session'
-      owner: { view?: string }
+      owner: { view?: string } & ConversationTranscriptOptions
     }
     /** Resident navigation container, including when no Session is selected. */
     'conversation.header': { kind: 'single'; scope: 'session-maybe' }
@@ -388,7 +388,7 @@ declare module '@deepseek-ai/dsh-client-ui-slots' {
       inject: ConversationInjected
       locale: 'conversation'
       slots: {
-        views: { scope: 'session' }
+        views: { scope: 'session'; props: ConversationTranscriptOptions }
         widthControls: { scope: 'root'; props: ConversationWidthControlsInputProps }
       }
     }
@@ -459,7 +459,7 @@ export interface InputZone {
 }
 
 /** Conversation View entries obtain their data from registered standard hooks. */
-export interface ConvViewOwnerProps {
+export interface ConvViewOwnerProps extends ConversationTranscriptOptions {
   /** Open a tool call's inspector when an inspection target is available. */
   inspectCall: ((callId: string) => void) | undefined
   /** Focus request addressed to the selected View. */
@@ -724,10 +724,16 @@ export type ConversationSlotProps =
   & PropsRenderFactories
 
 /** Inputs shared by main and embedded Conversation content occurrences. */
-export interface ConversationContentInputProps {
+export interface ConversationContentInputProps extends ConversationTranscriptOptions {
   variant: 'main' | 'embedded'
   phase: 'settling' | 'hero' | 'active'
   hero: boolean
+}
+
+/** Per-occurrence options for a Session transcript. */
+export interface ConversationTranscriptOptions {
+  /** Render only conversation activity after the final inherited seed marker. */
+  readonly hideInheritedSeed?: boolean
 }
 
 /** Values passed from shared content to its occurrence-selected width controls. */

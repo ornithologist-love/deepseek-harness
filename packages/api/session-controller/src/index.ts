@@ -37,6 +37,7 @@ import { buildModelCatalog, hasProviderApiKey } from './catalog.ts'
 import { SessionSkillCatalog } from './skill-catalog.ts'
 import { SessionMediaReferences } from './media-references.ts'
 import { ArchivedSessionGate } from './archived-session-gate.ts'
+import { hasLiveSubagentOwner, hasObservedSubagentOwner, sessionSeedProjection } from './seed.ts'
 import type {
   ModelCatalog,
   SessionWorkspacePathApplication,
@@ -287,15 +288,6 @@ export class SessionController extends TypertRemoteService {
     this.agents = new ApiSessionAgentController(ctx, this.configurations)
     this.agents.initialize()
     this.commands = new SessionCommandController(ctx, this.agents, process.cwd())
-    if (this.configurations) ctx.effect(() => ctx.fileUploads.registerSessionValidator(async (sessionId) => {
-      using observation = await this.observe(sessionId)
-      if (observation.header.origin === 'subagent') throw new Error('Subagent conversations do not accept uploads')
-    }), 'session-controller: composer upload validation')
-    ctx.effect(() => ctx.fileUploads.registerAgentResolver(async (sessionId) => {
-      const result = await this.agents.resolveAgent(sessionId)
-      if ('error' in result) throw result.error
-      return result.agent
-    }), 'session-controller: file-upload Agent resolver')
     ctx.inject(['workingDirectory'], (workingDirectoryCtx) => {
       workingDirectoryCtx.effect(() => workingDirectoryCtx.workingDirectory.registerSessionDirectoryObserver(async (sessionId, signal) => {
         try {
@@ -325,6 +317,17 @@ export class SessionController extends TypertRemoteService {
     this.webController = new WebController(ctx, this.historyController,
       configurations === undefined ? (observation) => { this.promote(observation) } : undefined)
     this.listState = new ApiSessionList(ctx, this.listWorkSliceMs)
+    await ctx.sessionProjections.register(sessionSeedProjection)
+    ctx.fiber.assertActive()
+    if (configurations) ctx.effect(() => ctx.fileUploads.registerSessionValidator(async (sessionId) => {
+      using observation = await this.observe(sessionId)
+      if (hasObservedSubagentOwner(observation)) throw new Error('Subagent conversations do not accept uploads')
+    }), 'session-controller: composer upload validation')
+    ctx.effect(() => ctx.fileUploads.registerAgentResolver(async (sessionId) => {
+      const result = await this.agents.resolveAgent(sessionId)
+      if ('error' in result) throw result.error
+      return result.agent
+    }, agent => !hasLiveSubagentOwner(ctx, agent.session)), 'session-controller: file-upload Agent resolver')
     await this.commands.initialize()
     ctx.fiber.assertActive()
     await this.listState.initialize()

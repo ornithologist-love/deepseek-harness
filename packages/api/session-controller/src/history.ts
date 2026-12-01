@@ -6,13 +6,13 @@ import {
 } from '@deepseek-ai/dsh-session'
 import type {
   SessionEvent,
-  SessionHeader,
   SessionId,
   SessionLogOffset as SessionLogOffsetType,
   SessionSeqCursor,
 } from '@deepseek-ai/dsh-session'
 import type { SessionObservation } from '@deepseek-ai/dsh-session-query'
 import type {} from '@deepseek-ai/dsh-subagent'
+import { hasObservedSubagentOwner } from './seed.ts'
 import { RemoteError } from '@deepseek-ai/dsh-typert-protocol'
 import type {
   SessionAddress,
@@ -59,25 +59,20 @@ export function addressId(address: SessionAddress): SessionId {
 /**
  * Reject an address that does not match the observed Session.
  * @param address - ordinary Session or direct-subagent address.
- * @param header - observed Session header.
- * @param inheritedEventCount - observed fork-inherited event count.
- * @param projections - observed projections; subagent addresses require them.
+ * @param observation - exact Session read; child Sessions require projections.
  */
-export function validateAddress(
-  address: SessionAddress,
-  header: SessionHeader,
-  inheritedEventCount: SessionLogOffsetType,
-  projections: SessionObservation['projections'],
-): void {
+export function validateAddress(address: SessionAddress, observation: SessionObservation): void {
+  const { header, inheritedEventCount, projections } = observation
+  const delegated = hasObservedSubagentOwner(observation)
   if (address.kind === 'session') {
-    if (header.origin === 'subagent') {
+    if (delegated) {
       throw new RemoteError('session/agent-busy', 'subagent Sessions require their durable parent address', {
         reason: 'use subagent delivery for this child session',
       })
     }
     return
   }
-  if (header.origin !== 'subagent' || header.parentSession !== address.parentSessionId) {
+  if (!delegated || header.parentSession !== address.parentSessionId) {
     throw new RemoteError('subagent/unauthorized', 'subagent does not belong to the supplied parent', {
       childSessionId: address.childSessionId,
     })

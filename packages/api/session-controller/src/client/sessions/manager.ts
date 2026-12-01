@@ -112,7 +112,8 @@ export class SessionManager {
   private listInflight: Promise<void> | null = null
   /** Active list request's mutation log; its identity also fences completion after reconnect. */
   private listMutations: SessionListMutation[] | null = null
-  private readonly addresses = new Map<SessionId, SubagentAddress>()
+  /** Null pins ordinary transport for an explicitly retained side chat. */
+  private readonly addresses = new Map<SessionId, SubagentAddress | null>()
   private readonly projectionLoads = new Map<SessionId, ProjectionLoad>()
   private readonly projectionInflight = new Map<SessionId, ProjectionInflight>()
 
@@ -135,10 +136,16 @@ export class SessionManager {
   /**
    * Resolve an acquisition target without materializing a Session.
    * @param target - known identity or durable direct-parent address.
+   * @param sidechat - use ordinary transport for a plugin-owned child id.
    * @returns the resolved identity with its explicit or catalog-derived history route installed.
    */
-  resolveTarget(target: SessionTarget): SessionId {
+  resolveTarget(target: SessionTarget, sidechat = false): SessionId {
     const id = typeof target === 'string' ? target : target.childSessionId
+    if (sidechat && typeof target === 'string') {
+      this.addresses.set(id, null)
+      this.sessions.get(id)?.configureSubagent(undefined)
+      return id
+    }
     const address = typeof target === 'string' ? this.subagentAddress(id) : target
     if (typeof target === 'string'
       && !this.sessions.has(id)
@@ -159,7 +166,7 @@ export class SessionManager {
    */
   subagentAddress(sessionId: SessionId): SubagentAddress | undefined {
     const retained = this.addresses.get(sessionId)
-    if (retained !== undefined) return retained
+    if (retained !== undefined) return retained ?? undefined
     for (const parentSessionId of this.projectionStores.keys()) {
       const child = this.projectionStores.get(parentSessionId)?.values().subagentCatalog
         ?.find(entry => entry.id === sessionId)
@@ -253,7 +260,7 @@ export class SessionManager {
         session.handleRunning(summary.running)
       } else {
         const address = this.addresses.get(sessionId)
-        const child = address === undefined ? undefined : this.projectionStores.get(address.parentSessionId)?.values().subagentCatalog
+        const child = address == null ? undefined : this.projectionStores.get(address.parentSessionId)?.values().subagentCatalog
           ?.find(entry => entry.id === sessionId)
         if (child !== undefined && child.mode !== 'external') {
           // A catalogued child exists only after its delegated session has
@@ -272,7 +279,7 @@ export class SessionManager {
   private createSession(sessionId: SessionId): Session {
     const address = this.addresses.get(sessionId)
     return new Session(sessionId, this.remote, {
-      ...(address === undefined ? {} : { address }),
+      ...(address == null ? {} : { address }),
       // The sender's local first-send flip mirrors into the list row so the
       // session surfaces (lists filter on blank) before any host frame lands.
       onEngaged: (engaged) => {
@@ -686,15 +693,15 @@ export class SessionManager {
    * @param sessionId - removed Session identity.
    */
   handleSessionRemoved(sessionId: SessionId): void {
-    const durableSubagent = this.subagentAddress(sessionId) !== undefined
+    const durableChild = this.addresses.get(sessionId) === null || this.subagentAddress(sessionId) !== undefined
       || this.summaries.some(summary => summary.sessionId === sessionId && summary.origin === 'subagent')
-    this.recordMutation(durableSubagent
+    this.recordMutation(durableChild
       ? { kind: 'status', sessionId, running: false, agentAvailable: false }
       : { kind: 'remove', sessionId })
-    if (durableSubagent) this.sessions.get(sessionId)?.handleRunning(false)
+    if (durableChild) this.sessions.get(sessionId)?.handleRunning(false)
     else this.sessions.get(sessionId)?.handleRemoved()
     const catalog = this.projectionStores.get(sessionId)?.values().subagentCatalog
-    if (!durableSubagent && (catalog === undefined || catalog.length === 0)) {
+    if (!durableChild && (catalog === undefined || catalog.length === 0)) {
       this.projectionStores.delete(sessionId)
     }
     this.pruneEngagement(sessionId, this.retainedIds(this.summaries))
@@ -746,7 +753,7 @@ export class SessionManager {
     const parents = new Set(this.projectionLoads.keys())
     for (const id of this.sessions.keys()) {
       const address = this.addresses.get(id)
-      if (address !== undefined) parents.add(address.parentSessionId)
+      if (address != null) parents.add(address.parentSessionId)
     }
     for (const { controller } of this.projectionInflight.values()) controller.abort()
     this.projectionInflight.clear()

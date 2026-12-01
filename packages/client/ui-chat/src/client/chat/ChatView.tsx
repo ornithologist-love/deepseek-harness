@@ -17,6 +17,7 @@ import type { ChatSnapshot } from '../contract/snapshot.ts'
 import { markdownLabels } from '../markdown-labels.ts'
 import { TurnNavigator } from './TurnNavigator.tsx'
 import { mergeTurnRailItems } from './turn-rail-items.ts'
+import { afterInheritedSeed, transcriptEntriesAfter } from './inherited-seed.ts'
 import { useTextInteraction } from './text-interaction.ts'
 import { useChatScroll } from './use-chat-scroll.ts'
 import { fileMediaUrl, resolveWorkspacePath, sessionFileAddress } from '@deepseek-ai/dsh-util-workspace-path'
@@ -64,7 +65,7 @@ export function ChatView({
   useSession, useChat, useConversation, useSessions, renderSlot,
   sessionId, openFile, openExternalLink, resolveFilePath, useContextMenu,
   loadOlder, consumeOlder, loadThrough, loadImage, inspectCall, chatScroll, forkAt,
-  usePresentation, useProjection, useInteractionIds, dispatchInteraction, t, fileDrag,
+  usePresentation, useProjection, useInteractionIds, dispatchInteraction, t, fileDrag, hideInheritedSeed,
 }: ChatViewSlotProps) {
   const { getTriggerProps } = useContextMenu()
   const getMarkdownTriggerProps = useCallback((target: MarkdownMenuTarget) => getTriggerProps(() => {
@@ -78,23 +79,36 @@ export function ChatView({
         ...(target.path === undefined ? {} : { path: resolveFilePath(target.path) }) } }
     }
   }), [getTriggerProps, resolveFilePath, sessionId])
-  const order = useChat(s => s.order)
+  const fullOrder = useChat(s => s.order)
   const groupedEntries = useConversation(snapshot => snapshot.views.grouped('chat')?.entries)
-  const entries = useMemo<readonly RenderEntry[]>(() => groupedEntries
-    ?? order.map(key => ({ kind: 'node', key: key as NodeKey })), [groupedEntries, order])
+  const grouped = useConversation(snapshot => hideInheritedSeed === true ? snapshot.views.grouped('chat') : undefined)
   const nodeStore = useChat(s => s.nodes)
+  const seed = useProjection('sessionSeed')
+  const inheritedEnd = hideInheritedSeed === true ? seed?.inheritedEnd : null
+  const order = useMemo(() => inheritedEnd === null ? fullOrder : fullOrder.filter(
+    key => inheritedEnd !== undefined && afterInheritedSeed(nodeStore.get(key), inheritedEnd),
+  ), [fullOrder, nodeStore, inheritedEnd])
+  const entries = useMemo<readonly RenderEntry[]>(() => {
+    if (inheritedEnd === undefined) return []
+    if (groupedEntries === undefined) return order.map(key => ({ kind: 'node', key: key as NodeKey }))
+    if (inheritedEnd === null || grouped === undefined) return groupedEntries
+    return transcriptEntriesAfter(grouped, new Set(order))
+  }, [groupedEntries, grouped, order, inheritedEnd])
   const deferCompletedTurns = usePresentation(policy => policy.collapseTiming === 'next-input')
   const transcriptView = usePresentation(policy => policy.mode)
   // The rail's items are accumulated in the Chat snapshot, so this selector is
   // both the data and its change signal: the array identity moves only when a
   // Turn enters, leaves, or changes its preview.
-  const turnNavigationItems = useChat(s => s.navigation.items())
+  const fullNavigation = useChat(s => s.navigation.items())
+  const turnNavigationItems = useMemo(() => inheritedEnd === null ? fullNavigation : fullNavigation.filter(
+    item => inheritedEnd !== undefined && afterInheritedSeed(nodeStore.get(item.anchorKey), inheritedEnd),
+  ), [fullNavigation, nodeStore, inheritedEnd])
   // Host-computed whole-log outline; the merge is view-layer only (the
   // conversation snapshot never carries projection values).
   const turnOutline = useProjection('turnOutline')
   const railItems = useMemo(
-    () => mergeTurnRailItems(turnNavigationItems, turnOutline),
-    [turnNavigationItems, turnOutline],
+    () => mergeTurnRailItems(turnNavigationItems, inheritedEnd === undefined ? undefined : turnOutline, inheritedEnd),
+    [turnNavigationItems, turnOutline, inheritedEnd],
   )
   const inbox = useProjection('inbox') as InboxState | undefined
   // Workspace root off the session list row: path summaries display relative to it.
@@ -134,10 +148,11 @@ export function ChatView({
   }, [running, deferCompletedTurns])
   const openState = useSession(s => s.openState)
   const openError = useSession(s => s.openError)
-  const hasMore = useSession(s => s.hasMore)
+  const hasMore = useSession(s => s.hasMore && (inheritedEnd === null
+    || (inheritedEnd !== undefined && (s.historyStartSeq ?? 0) > inheritedEnd + 1)))
   const loadingOlder = useSession(s => s.loadingOlder)
   const historyLoadStatus = useSession(s => s.historyLoadStatus)
-  const historyWasPartial = useSession(s => s.historyWasPartial)
+  const historyWasPartial = useSession(s => inheritedEnd === null && s.historyWasPartial)
   const [fileOpenError, setFileOpenError] = useState<{ path: string; message: string } | null>(null)
   const [fileOpenBusy, setFileOpenBusy] = useState(false)
   // Close/retry must ignore a settlement that started before the latest

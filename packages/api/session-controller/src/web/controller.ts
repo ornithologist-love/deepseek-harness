@@ -5,6 +5,7 @@ import { remoteErrorOf } from '@deepseek-ai/dsh-typert-protocol'
 import type { SessionObservation } from '@deepseek-ai/dsh-session-query'
 import type { HistoryController } from '../history/controller.ts'
 import { addressId, rejectNotFound } from '../history.ts'
+import { hasObservedSubagentOwner } from '../seed.ts'
 import { EventListener, ListenerBuffer } from '../history/listener.ts'
 import { history, projections, resolveHistoryRequest, validateObservationAddress } from '../history/controller.ts'
 import type { SessionFollowFrame, SessionFollowRequest } from '../types.ts'
@@ -61,7 +62,7 @@ export class WebController {
     // delivered, so a consumer that stops after the snapshot still gets the activation it asked for.
     const promote = this.promote
     if (promote !== undefined && request.activate === true && !signal.aborted
-      && observation.header.origin !== 'subagent' && observation.source === 'prepared') {
+      && !hasObservedSubagentOwner(observation) && observation.source === 'prepared') {
       const promotion = observation.retain()
       observation[Symbol.dispose]()
       try {

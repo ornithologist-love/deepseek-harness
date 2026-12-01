@@ -96,6 +96,7 @@ type RoutedChatNodeOwner = Parameters<NodeRenderer>[1]
 
 interface TestSessionSnapshot extends SessionSnapshot {
   readonly testInbox?: InboxState
+  readonly testSeed?: { readonly inheritedEnd: number | null; readonly sidechat: boolean }
 }
 
 function sessionSnapshot(overrides: Partial<TestSessionSnapshot> = {}): TestSessionSnapshot {
@@ -543,8 +544,8 @@ function makeHarness(
     useWorkspaces: emptyWorkspaces(),
     ...allowAllAccess,
     useProjection: (key: string) => {
-      const inbox = useTestSession(snapshot => snapshot.testInbox)
-      return key === 'inbox' ? inbox : outlineValue
+      const value = useTestSession(snapshot => key === 'inbox' ? snapshot.testInbox : snapshot.testSeed)
+      return key === 'inbox' || key === 'sessionSeed' ? value : outlineValue
     },
     useInput: (() => { throw new Error('unused') }),
     inputActions: {
@@ -860,6 +861,37 @@ describe('Chat node rendering', () => {
 })
 
 describe('ChatView', () => {
+  it('hides the inherited rows and rail in one occurrence while appending new turns', () => {
+    const parent = user(2, 'Inherited question')
+    const child = user(9, 'New question')
+    const h = makeHarness({
+      nodes: [parent],
+      hasMore: true,
+      historyStartSeq: 2,
+      testSeed: { inheritedEnd: 6, sidechat: true },
+    })
+    h.setOutline([
+      { turn: 1, seq: 1, prompt: 'Inherited rail preview' },
+      { turn: 2, seq: 8, prompt: 'New rail preview' },
+    ])
+    const view = render(<h.ChatView {...h.props} hideInheritedSeed />)
+    expect(view.queryByText('Inherited question')).toBeNull()
+    expect(view.queryByText('Inherited rail preview')).toBeNull()
+    expect(view.container.querySelector('[data-chat-history]')).toBeNull()
+
+    act(() => { h.setChat({ nodes: [parent, child] }) })
+    expect(view.getByText('New question')).toBeTruthy()
+    expect(view.queryByText('Inherited question')).toBeNull()
+
+    act(() => { h.setSession({ testSeed: { inheritedEnd: null, sidechat: false } }) })
+    expect(view.getByText('Inherited question')).toBeTruthy()
+
+    act(() => { h.setSession({ testSeed: { inheritedEnd: 6, sidechat: true } }) })
+    view.rerender(<h.ChatView {...h.props} />)
+    expect(view.getByText('Inherited question')).toBeTruthy()
+    expect(view.getByText('New question')).toBeTruthy()
+  })
+
   it('renders only referenced Nodes without deleting unreferenced Node data', () => {
     const snapshot = chatSnapshotFixture({ nodes: [user(1, 'included'), user(2, 'omitted')] })
     const h = makeHarness({}, {}, snapshot)

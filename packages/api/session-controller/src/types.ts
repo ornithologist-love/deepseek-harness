@@ -20,6 +20,8 @@ declare module '@deepseek-ai/dsh-session-projection/types' {
     conversationContinuation: SessionSeq | null
     /** Persisted facts used to summarize a Session without activating it. */
     sessionListMetadata: SessionListMetadata
+    /** The final inherited marker and whether its preceding descriptor names a side chat. */
+    sessionSeed: SessionProjectionSummaryExcluded<SessionSeed>
     /**
      * Image-intake limits enforced by the Session prompt endpoint. Boot
      * constant, excluded from Session summary payloads: every Session shares
@@ -27,6 +29,14 @@ declare module '@deepseek-ai/dsh-session-projection/types' {
      */
     imageLimits: SessionProjectionSummaryExcluded<ImageAttachmentLimits>
   }
+}
+
+/** Session seed facts at a committed log cut. */
+export interface SessionSeed {
+  /** Seq of the final inherited end-seed marker, or null for an unseeded log. */
+  readonly inheritedEnd: number | null
+  /** True for a side-chat creation descriptor immediately before this marker. */
+  readonly sidechat: boolean
 }
 
 /** Persisted hints used to summarize a cold Session. */

@@ -45,6 +45,20 @@ async function bench(mock: RemoteMock, start: () => Promise<TestClient>, listed 
 }
 
 describe('Client reference sources', () => {
+  it('retains an unlisted side chat through ordinary follow and shares its live reference', async ({ mock, start }) => {
+    const { svc } = await bench(mock, start, false)
+    using sidechat = svc.retain(ID, { source: viewSource, sidechat: true })
+    using second = svc.retain(ID, { source: workSource })
+    await Promise.all([sidechat.ready, second.ready])
+
+    expect(sidechat.binding).toBe(second.binding)
+    expect(sidechat.binding.session.getSnapshot()).toMatchObject({ openState: 'open', subagent: null })
+    expect(mock.log.requests(FOLLOW)).toMatchObject([{ address: { kind: 'session', sessionId: ID } }])
+    expect(svc.list.getSnapshot().ids).not.toContain(ID)
+    svc.handleSessionRemoved(ID)
+    expect(sidechat.binding.session.getSnapshot().removed).toBe(false)
+  })
+
   it('observes unknown identities without creating a scope, reference, or history request', async ({ mock, start }) => {
     const b = await bench(mock, start, false)
     const source = b.svc.retainInfo(ID)

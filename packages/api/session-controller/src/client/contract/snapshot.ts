@@ -78,6 +78,8 @@ export interface SessionSnapshot {
   readonly openState: OpenState
   readonly openError: RemoteFailure | null
   readonly hasMore: boolean
+  /** First loaded durable event seq, used by bounded transcript views. */
+  readonly historyStartSeq?: number
   /** This Client Session has exposed an incomplete history window; remains true across replacements. */
   readonly historyWasPartial: boolean
   /** Whether historyLoadStatus is loading, including Turn-jump requests. */

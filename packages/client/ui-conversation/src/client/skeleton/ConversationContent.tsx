@@ -6,8 +6,8 @@ import type { ConversationContentProps, ConversationViewsProps, InputZone } from
 import { HeroShell, WorkspaceChip, workspaceLabel } from './EmptyHero.tsx'
 import css from './ConversationRoot.module.css'
 
-function ConversationSessionView({ renderSlot }: ConversationViewsProps) {
-  return renderSlot('conversation.session', {})
+function ConversationSessionView({ renderSlot, hideInheritedSeed }: ConversationViewsProps) {
+  return renderSlot('conversation.session', hideInheritedSeed === true ? { hideInheritedSeed } : {})
 }
 
 function NoConversationWidthControls() {
@@ -203,7 +203,9 @@ export function ConversationContent(props: ConversationContentProps) {
       {renderSlot('conversation.hero.frame', { hero: hero && props.variant !== 'embedded' }, {
         children: (
           <div className={css.scrollBody} data-conversation-scroll="">
-            {sessionId === undefined ? null : <Views />}
+            {sessionId === undefined ? null : (
+              <Views {...(props.variant === 'embedded' && props.hideInheritedSeed === true ? { hideInheritedSeed: true } : {})} />
+            )}
             {composerSeat}
           </div>
         ),
