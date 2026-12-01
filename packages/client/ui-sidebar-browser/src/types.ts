@@ -25,3 +25,36 @@ export interface DesktopBrowserBridge {
   /** @param lease - originating guest. @param listener - approved URL consumer. @returns unsubscribe callback. */
   onOpenRequested(lease: DesktopBrowserLeaseId, listener: (url: string) => void): () => void
 }
+
+/** A CSS viewport rectangle and its active CSS-to-device-pixel scale. */
+export interface NativeBrowserBounds {
+  readonly x: number
+  readonly y: number
+  readonly width: number
+  readonly height: number
+  readonly dpr: number
+}
+
+/** Commands for a host-owned top-level browser surface. */
+export type NativeBrowserCommand = { readonly tabId: string } & (
+  | { readonly action: 'layout'; readonly visible: boolean; readonly bounds: NativeBrowserBounds }
+  | { readonly action: 'navigate'; readonly url: string }
+  | { readonly action: 'goBack' | 'goForward' | 'reload' | 'stop' | 'dispose' }
+)
+
+/** Navigation state observed by the native browser. */
+export interface NativeBrowserState {
+  readonly tabId: string
+  readonly url: string
+  readonly title: string
+  readonly loading: boolean
+  readonly canGoBack: boolean
+  readonly canGoForward: boolean
+  readonly error?: { readonly code: number; readonly description: string } | null
+}
+
+/** Browser surface transport supplied by a desktop shell. */
+export interface NativeBrowserBridge {
+  send(command: NativeBrowserCommand): void
+  subscribe(listener: (state: NativeBrowserState) => void): () => void
+}

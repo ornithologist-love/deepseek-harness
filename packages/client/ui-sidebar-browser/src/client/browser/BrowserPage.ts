@@ -17,4 +17,4 @@ export interface BrowserPage {
 }
 
 /** Construct an idle provider without attaching DOM; saved navigation waits for an explicit frame command. */
-export type BrowserPageFactory = (options: BrowserPageOptions) => BrowserPage
+export type BrowserPageFactory = (options: BrowserPageOptions, tabId: string) => BrowserPage

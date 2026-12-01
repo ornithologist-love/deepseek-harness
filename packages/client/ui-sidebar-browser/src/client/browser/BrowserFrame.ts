@@ -15,6 +15,7 @@ export interface BrowserFrameState {
   readonly loading: boolean
   readonly canGoBack: boolean
   readonly canGoForward: boolean
+  readonly canStop?: boolean
   readonly error: BrowserLoadError | undefined
   /** Undefined when this provider does not expose a sandbox control. */
   readonly sandboxEnabled: boolean | undefined
@@ -37,6 +38,8 @@ export interface BrowserFrame extends HostObservable<BrowserFrameState> {
   goForward(): void
   /** Reload the current address without creating a new history entry. */
   reload(): void
+  /** Stop an in-progress native navigation where supported. */
+  stop?(): void
   /** @returns after the page, listeners and pending initialization have been released; repeated calls join disposal. */
   dispose(): Promise<void>
 }

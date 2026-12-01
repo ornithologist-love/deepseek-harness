@@ -57,7 +57,7 @@ export class BrowserController implements HostObservable<BrowserControllerState>
         if (!result.ok) { this.addressFailed(result.reason); return }
         options.openTab(result.target.url)
       },
-    })
+    }, options.tabId)
     this.store = createSnapshotStore({ frame: this.page.frame.getSnapshot(),
       restoreTarget: currentBrowserTarget(this.checkpoint), addressFailure: undefined, addressRevision: 0 })
     this.unsubscribe = this.page.frame.subscribe(() => {
@@ -118,6 +118,8 @@ export class BrowserController implements HostObservable<BrowserControllerState>
   goBack(): void { this.command(() => { this.page.frame.goBack() }) }
   /** Delegate Forward to the page's navigation provider. */
   goForward(): void { this.command(() => { this.page.frame.goForward() }) }
+  /** Stop the provider's active load. */
+  stop(): void { this.page.frame.stop?.() }
   /** Restore a saved address, or reload the already requested page. */
   reload(): void {
     if (this.store.getSnapshot().restoreTarget !== undefined) this.restore()
@@ -200,6 +202,8 @@ export interface BrowserInjected {
   goForward(tabId: TabId): void
   /** Restore a saved address or reload its page. @param tabId - owning tab. */
   reload(tabId: TabId): void
+  /** @param tabId - tab whose load should stop. */
+  stop(tabId: TabId): void
   /** @param tabId - owning tab. @param enabled - provider's optional sandbox control. */
   setSandbox(tabId: TabId, enabled: boolean): void
 }
@@ -262,6 +266,7 @@ export function createBrowserControllers(actions: BoundActions<BrowserStore>, cr
     goBack: (id) => { controller(id)?.goBack() },
     goForward: (id) => { controller(id)?.goForward() },
     reload: (id) => { controller(id)?.reload() },
+    stop: (id) => { controller(id)?.stop() },
     setSandbox: (id, enabled) => { controller(id)?.setSandbox(enabled) },
   }
 }

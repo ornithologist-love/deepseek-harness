@@ -14,7 +14,7 @@ import { apply, inject } from '../src/client/index.ts'
 import { en, ja, zh, es, fr, de, ru, pt } from '../src/client/locales.ts'
 import { createBrowserStore } from '../src/client/browser/store.ts'
 import type { TabId } from '@deepseek-ai/dsh-client-ui-dockkit'
-import type { DesktopBrowserBridge, DesktopBrowserLeaseId } from '../src/types.ts'
+import type { DesktopBrowserBridge, DesktopBrowserLeaseId, NativeBrowserCommand, NativeBrowserState } from '../src/types.ts'
 
 const contexts: Context[] = []
 
@@ -70,6 +70,84 @@ async function boot(platform: ShortcutPlatform = 'macos', runtime: 'desktop' | '
 }
 
 describe('ui-sidebar-browser apply', () => {
+  it('uses the host surface, isolates tab events, and hides it without disposing the page on unmount', async () => {
+    class Observer {
+      observe(): void {}
+      disconnect(): void {}
+    }
+    vi.stubGlobal('ResizeObserver', Observer)
+    vi.stubGlobal('IntersectionObserver', Observer)
+    vi.stubGlobal('matchMedia', () => ({ addEventListener: vi.fn(), removeEventListener: vi.fn() }))
+    const send = vi.fn<(command: NativeBrowserCommand) => void>()
+    const unsubscribe = vi.fn()
+    let receive: ((event: NativeBrowserState) => void) | undefined
+    vi.stubGlobal('dshDesktop', { protocolVersion: 1, nativeBrowser: {
+      send, subscribe: (callback: typeof receive) => { receive = callback; return unsubscribe },
+    } })
+    const h = await boot()
+    expect(h.tabs.get(BROWSER_KIND)?.keepMounted).toBe(true)
+    const injectFace = h.registered.find(entry => entry.name === 'sidebar.right.pane.tab')!.inject as
+      (sessionId: string, actions: Parameters<BrowserInjected['rebind']>[0]) => BrowserInjected
+    const store = createBrowserStore().create('native-apply')
+    const controller = injectFace('session', store.actions)
+    const host = document.createElement('div')
+    host.id = 'native-apply'
+    host.getBoundingClientRect = () => new DOMRect(120, 42, 380, 240)
+    host.checkVisibility = () => true
+    document.body.append(host)
+    const signal = new AbortController()
+    const tabId = 'native-tab' as TabId
+    try {
+      const hide = controller.mount({ tabId, signal: signal.signal, viewportId: host.id,
+        applicationOrigin: 'https://app.example', initial: undefined, initialUrl: 'https://first.example/', openTab: vi.fn() })
+      expect(host.querySelector('iframe')).toBeNull()
+      expect(send).toHaveBeenCalledWith({ tabId, action: 'navigate', url: 'https://first.example/' })
+      const state = { url: 'https://second.example/', title: 'Second', loading: false, canGoBack: true, canGoForward: false }
+      receive?.({ tabId: 'elsewhere', ...state })
+      expect(controller.keyedHooks.browserState(tabId)?.getSnapshot().frame.address).toBe('requested')
+      receive?.({ tabId, ...state })
+      expect(controller.keyedHooks.browserState(tabId)?.getSnapshot().frame).toMatchObject({
+        address: 'observed', target: { url: state.url, title: state.title }, canGoBack: true,
+      })
+      expect(store.getSnapshot().byTab[tabId]?.entries[0]?.url).toBe(state.url)
+      controller.goBack(tabId)
+      controller.goForward(tabId)
+      controller.reload(tabId)
+      controller.stop(tabId)
+      for (const action of ['goBack', 'goForward', 'reload', 'stop']) expect(send).toHaveBeenCalledWith({ tabId, action })
+      await vi.waitFor(() => {
+        expect(send).toHaveBeenLastCalledWith({ tabId, action: 'layout', visible: true,
+          bounds: { x: 120, y: 42, width: 380, height: 240, dpr: window.devicePixelRatio } })
+      })
+      host.setAttribute('data-browser-hidden', '')
+      await vi.waitFor(() => { expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ action: 'layout', visible: false })) })
+      host.removeAttribute('data-browser-hidden')
+      await vi.waitFor(() => { expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ action: 'layout', visible: true })) })
+      const modal = document.createElement('div')
+      modal.role = 'dialog'
+      modal.setAttribute('aria-modal', 'true')
+      modal.checkVisibility = () => true
+      document.body.append(modal)
+      try {
+        await vi.waitFor(() => { expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ action: 'layout', visible: false })) })
+      } finally { modal.remove() }
+      await vi.waitFor(() => { expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ action: 'layout', visible: true })) })
+      host.dispatchEvent(new Event('dragstart', { bubbles: true }))
+      expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ action: 'layout', visible: false }))
+      host.dispatchEvent(new Event('dragend', { bubbles: true }))
+      await vi.waitFor(() => { expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ action: 'layout', visible: true })) })
+      hide()
+      expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ action: 'layout', visible: false }))
+      expect(unsubscribe).not.toHaveBeenCalled()
+      signal.abort()
+      expect(send).toHaveBeenLastCalledWith({ tabId, action: 'dispose' })
+      expect(unsubscribe).toHaveBeenCalledOnce()
+    } finally {
+      signal.abort()
+      host.remove()
+    }
+  })
+
   it.each([0, 1])('binds and rebinds session controllers under desktop protocol %s', async (protocolVersion) => {
     const acquire = vi.fn(async () => ({ lease: 'test-lease' as DesktopBrowserLeaseId, partition: 'test-partition' }))
     const bridge: DesktopBrowserBridge = {
