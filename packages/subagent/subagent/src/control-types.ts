@@ -28,8 +28,8 @@ export type SubagentCatalogRow =
     /** The durable child session id, stable across Activations. */
     readonly id: SessionId
     /**
-     * Whether recursive catalog listing observed a resident Session. This
-     * does not encode a durable outcome or guarantee continuation delivery.
+     * Whether a local Session is resident or an external activation is live.
+     * This does not encode a durable outcome or guarantee continuation delivery.
      */
     readonly activity: 'running' | 'inactive'
   }

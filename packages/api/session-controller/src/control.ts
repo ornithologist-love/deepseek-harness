@@ -28,6 +28,15 @@ export class SessionControlController {
         changes: changes as SessionProjectionUpdate['changes'],
       })
     })
+    ctx.on('subagent/start', ({ local, id, parentSessionId }) => {
+      if (!local) this.broadcast({ type: 'external-subagent', id, parentSessionId, state: 'running' })
+    }, { global: true })
+    ctx.on('subagent/end', ({ local, id, parentSessionId, stopReason }) => {
+      if (!local) this.broadcast({
+        type: 'external-subagent', id, parentSessionId,
+        state: stopReason === 'completed' ? 'completed' : 'stopped',
+      })
+    }, { global: true })
     ctx.effect(() => () => {
       for (const stream of this.streams) stream.end()
       this.streams.clear()
@@ -54,8 +63,10 @@ export class SessionControlController {
 
   private baseline(): SessionControlBaseline {
     const sessions = this.ctx.sessions.list()
+    const runningExternalSubagents = this.ctx.get('subagents')?.activeExternalRuns()
     return {
       projections: this.projectionBaseline(sessions),
+      ...(runningExternalSubagents?.length ? { runningExternalSubagents } : {}),
     }
   }
 

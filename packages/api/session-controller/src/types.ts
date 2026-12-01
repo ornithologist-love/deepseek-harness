@@ -602,6 +602,20 @@ export type SessionFollowFrame =
 /** Complete live control baseline emitted once per control stream generation. */
 export interface SessionControlBaseline {
   readonly projections: Readonly<Record<SessionId, SessionProjectionBaseline>>
+  /** Live external activations at this cut, each scoped to its creator Session. */
+  readonly runningExternalSubagents?: readonly ExternalSubagentIdentity[]
+}
+
+/** External processes have a catalog id and a direct creator, but no local Session. */
+export interface ExternalSubagentIdentity {
+  readonly id: SessionId
+  readonly parentSessionId: SessionId
+}
+
+/** Live status, or the terminal result observed on this control generation. */
+export interface ExternalSubagentStatus {
+  readonly parentSessionId: SessionId
+  readonly state: 'running' | 'completed' | 'stopped'
 }
 
 /**
@@ -625,6 +639,7 @@ export interface SessionProjectionUpdate {
 export type SessionControlFrame =
   | { readonly type: 'baseline'; readonly value: SessionControlBaseline }
   | ({ readonly type: 'projection' } & SessionProjectionUpdate)
+  | ({ readonly type: 'external-subagent'; readonly id: SessionId } & ExternalSubagentStatus)
 
 /** One pending live-Agent inbox item, preserving placement and content order. */
 export interface SessionQueuedItem {

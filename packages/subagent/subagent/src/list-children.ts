@@ -117,9 +117,12 @@ export async function listDescendants(
       result.push({ kind: 'diagnostic', id: entry.id, ...at, reason: 'unsupported' })
     } else {
       const { createdAt: _createdAt, ...identity } = entry
+      const running = entry.mode === 'external'
+        ? ctx.get('subagents')?.isExternalRunning(parentId, entry.id) === true
+        : sessions.get(entry.id) !== undefined
       result.push({
         ...identity, kind: 'child', ...at,
-        activity: sessions.get(entry.id) === undefined ? 'inactive' : 'running',
+        activity: running ? 'running' : 'inactive',
         hasChildren: children.length > 0,
       })
     }

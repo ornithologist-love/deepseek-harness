@@ -21,23 +21,32 @@ import type { SubagentIdentityProjection } from './projection-types.ts'
  * @param ctx - context carrying the Agent registry.
  * @param residentAncestors - verified creation ancestors for an exact managed Agent, absent before publication or for unmanaged Agents.
  * @param identityOf - ready service-owned descriptor identity reader; absent or invalid descriptors yield no identity.
+ * @param external - read and stop external descendants through activation ownership.
  */
 export function installSubagentArchiveAdmission(
   ctx: Context,
   residentAncestors: (agent: Agent) => readonly SessionId[] | undefined,
   identityOf: (session: Session) => SubagentIdentityProjection | undefined,
+  external: {
+    list(sessionId: SessionId): readonly SessionActivityItem[]
+    stop(sessionId: SessionId): void
+  },
 ): void {
   const ancestorsOf = (agent: Agent): readonly SessionId[] => residentAncestors(agent) ?? headerAncestors(ctx, agent)
   const runningDescendants = (sessionId: SessionId): Agent[] => ctx.agents.list()
     .filter(agent => agent.status === 'running' && ancestorsOf(agent).includes(sessionId))
   ctx.on('workspace/session-activity', async ({ sessionId }, next) => {
-    const running = runningDescendants(sessionId)
+    const items = [
+      ...runningDescendants(sessionId).map(child => describe(child, identityOf(child.session))),
+      ...external.list(sessionId).map(({ id }) => ({ id })),
+    ]
     const rest = await next()
-    if (running.length === 0) return rest
-    const own: SessionActivity = { kind: 'subagent', items: running.map(child => describe(child, identityOf(child.session))) }
+    if (items.length === 0) return rest
+    const own: SessionActivity = { kind: 'subagent', items }
     return [own, ...rest]
   })
   ctx.on('workspace/session-stop', ({ sessionId }) => {
+    external.stop(sessionId)
     for (const child of runningDescendants(sessionId)) {
       try {
         child.cancel({ kind: 'parent' })

@@ -429,6 +429,25 @@ export class SubagentRuntime extends TypertRemoteService {
   }
 
   /**
+   * Read the external activations currently owned by this runtime.
+   * @param ancestorSessionId - optional ancestor whose descendants are requested.
+   * @returns live child and direct creator identities, including runs releasing their backend.
+   */
+  activeExternalRuns(ancestorSessionId?: SessionId): readonly Pick<SubagentRunInfo, 'id' | 'parentSessionId'>[] {
+    return this.manager?.activeExternalRuns(ancestorSessionId) ?? []
+  }
+
+  /**
+   * Read whether an external child of this direct creator is active.
+   * @param parentSessionId - catalog owner.
+   * @param childId - external backend identity.
+   * @returns whether the runtime still owns the external activation.
+   */
+  isExternalRunning(parentSessionId: SessionId, childId: SessionId): boolean {
+    return this.manager?.isExternalRunning(parentSessionId, childId) ?? false
+  }
+
+  /**
    * Deliver one browser-authored message to a continuable child through its
    * live subagent tree root, retaining the caller-minted request identity and
    * validated browser zone on the accepted message. Success identifies the

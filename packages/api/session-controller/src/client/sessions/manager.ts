@@ -5,6 +5,7 @@ import { SessionSeq, type SessionId, type SessionSeqCursor } from '@deepseek-ai/
 import type { SessionProjectionMap, SessionProjectionViewValues } from '@deepseek-ai/dsh-session-projection/types'
 import type { WorkspaceId } from '@deepseek-ai/dsh-workspace/types'
 import type {
+  ExternalSubagentStatus,
   SessionControlBaseline,
   SessionControlFrame,
   SessionProjectionHints,
@@ -55,7 +56,7 @@ export interface SessionListSnapshot {
   phase: SessionListPhase
   error: RemoteFailure | null
   projectionsBySession: Readonly<Record<SessionId, SessionProjectionSnapshot>>
-
+  externalSubagentStatuses: Readonly<Record<SessionId, ExternalSubagentStatus>>
 }
 
 /**
@@ -104,6 +105,7 @@ export class SessionManager {
    *  is instantiated (list rows read the 'title' key), and an instantiated Session adopts the
    *  same store so history-baseline seeding and frames converge on one row set. */
   private readonly projectionStores = new Map<SessionId, ProjectionValueStore>()
+  private externalSubagentStatuses: Readonly<Record<SessionId, ExternalSubagentStatus>> = {}
   private summaries: SessionSummary[] = []
   private listState: 'idle' | 'loading' | 'error' = 'idle'
   /** Arrival phase; the pending → ready edge fires on the first successful pull (see SessionListPhase). */
@@ -629,12 +631,20 @@ export class SessionManager {
   // ---- Live control and Host-event sinks ----
 
   /**
-   * Apply a complete control baseline or one later per-event projection frame.
-   * @param frame - baseline or live per-event projection change from Session Controller.
+   * Apply the control baseline or a later projection or external execution update.
+   * @param frame - ordered control frame from Session Controller.
    */
   handleControlFrame(frame: SessionControlFrame): void {
     if (frame.type === 'baseline') {
       this.replaceControlBaseline(frame.value)
+      return
+    }
+    if (frame.type === 'external-subagent') {
+      const { id, parentSessionId, state } = frame
+      this.externalSubagentStatuses = {
+        ...this.externalSubagentStatuses, [id]: { parentSessionId, state },
+      }
+      this.notifier.markDirty()
       return
     }
     const store = this.projectionStore(frame.sessionId)
@@ -644,6 +654,10 @@ export class SessionManager {
   }
 
   private replaceControlBaseline(baseline: SessionControlBaseline): void {
+    this.externalSubagentStatuses = Object.fromEntries(
+      (baseline.runningExternalSubagents ?? []).map(({ id, parentSessionId }) =>
+        [id, { parentSessionId, state: 'running' }] as const),
+    )
 
     for (const [sessionId, block] of Object.entries(baseline.projections)) {
       const store = this.projectionStore(sessionId as SessionId)
@@ -746,6 +760,7 @@ export class SessionManager {
    * Opened Session follow streams resume independently through API Gateway.
    */
   handleConnected(): void {
+    this.externalSubagentStatuses = {}
     for (const store of this.projectionStores.values()) store.clear()
     this.listMutations = null
     this.listInflight = null
@@ -803,6 +818,7 @@ export class SessionManager {
       state: this.listState,
       phase: this.listPhase,
       error: this.listError,
+      externalSubagentStatuses: this.externalSubagentStatuses,
       projectionsBySession: Object.fromEntries([...this.projectionStores].map(([sessionId, store]) => [
         sessionId,
         { values: store.values(), state: 'idle', error: null, ...this.projectionLoads.get(sessionId) },

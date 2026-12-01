@@ -956,13 +956,22 @@ export class SessionController extends TypertRemoteService {
     for await (const frame of this.controlState.control(signal)) {
       switch (frame.type) {
         case 'baseline': {
-          const projections = Object.fromEntries(Object.entries(frame.value.projections)
+          const { runningExternalSubagents, projections: baselineProjections } = frame.value
+          const projections = Object.fromEntries(Object.entries(baselineProjections)
             .filter(([sessionId]) => this.ctx.remoteAccess.allows({ kind: 'session', id: sessionId as SessionId })))
-          yield { type: 'baseline', value: { ...frame.value, projections } }
+          const allowedExternal = runningExternalSubagents?.filter(({ parentSessionId }) =>
+            this.ctx.remoteAccess.allows({ kind: 'session', id: parentSessionId }))
+          yield {
+            type: 'baseline',
+            value: { projections, ...(allowedExternal?.length ? { runningExternalSubagents: allowedExternal } : {}) },
+          }
           break
         }
         case 'projection':
           if (this.ctx.remoteAccess.allows({ kind: 'session', id: frame.sessionId })) yield frame
+          break
+        case 'external-subagent':
+          if (this.ctx.remoteAccess.allows({ kind: 'session', id: frame.parentSessionId })) yield frame
           break
         /* v8 ignore next -- closed control-frame union. */
         default:

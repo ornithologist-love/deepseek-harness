@@ -380,7 +380,13 @@ function visiblePendingKind(kind: string | undefined): SessionPendingInteraction
 
 function runningChildCount(list: SessionListState, parentId: SessionId, statuses: SessionStatuses): number {
   return list.projectionsBySession[parentId]?.values.subagentCatalog?.reduce(
-    (count, child) => count + ((statuses.get(child.id)?.running ?? list.byId[child.id]?.running) === true ? 1 : 0),
+    (count, child) => {
+      if (child.mode === 'external') {
+        const status = list.externalSubagentStatuses?.[child.id]
+        return status?.parentSessionId === parentId && status.state === 'running' ? count + 1 : count
+      }
+      return (statuses.get(child.id)?.running ?? list.byId[child.id]?.running) === true ? count + 1 : count
+    },
     0,
   ) ?? 0
 }

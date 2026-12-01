@@ -170,7 +170,14 @@ export class SubagentManager {
     installSubagentArchiveAdmission(ctx, (agent) => {
       const activation = this.resident.get(agent.id)
       return activation !== undefined && activationAgent(activation) === agent ? activation.ancestors : undefined
-    }, session => host.identityOf(session))
+    }, session => host.identityOf(session), {
+      list: sessionId => this.activeExternalRuns(sessionId),
+      stop: (sessionId) => {
+        for (const activation of this.externalActivations(sessionId)) {
+          void this.dispose(activation).catch((error: unknown) => { this.reportTeardownFailure(activation, error) })
+        }
+      },
+    })
     ctx.on('agent/disposed', ({ agent }) => {
       this.closingRoots.delete(agent)
       const activation = this.resident.get(agent.id)
@@ -184,6 +191,25 @@ export class SubagentManager {
       yield scope.dispose
       yield () => this.drain()
     }.bind(this), 'subagents.manager()')
+  }
+
+  /** Read live external identities directly from the activation table. */
+  activeExternalRuns(ancestorSessionId?: SessionId): readonly Pick<SubagentRunInfo, 'id' | 'parentSessionId'>[] {
+    return this.externalActivations(ancestorSessionId).map(activation => ({
+      id: activation.childId,
+      parentSessionId: activation.ancestors.at(-1) as SessionId,
+    }))
+  }
+
+  /** Look up a direct external child without opening a Session. */
+  isExternalRunning(parentSessionId: SessionId, childId: SessionId): boolean {
+    const activation = this.resident.get(childId)
+    return activation?.kind === 'external' && activation.ancestors.at(-1) === parentSessionId
+  }
+
+  private externalActivations(ancestorSessionId?: SessionId): Activation[] {
+    return [...this.resident.values()].filter(activation => activation.kind === 'external'
+      && (ancestorSessionId === undefined || activation.ancestors.includes(ancestorSessionId)))
   }
 
   /**

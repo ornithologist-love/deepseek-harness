@@ -20,7 +20,10 @@ import css from './SubagentHeaderLineage.module.css'
 
 type SubagentCatalogSnapshot = Omit<SessionProjectionSnapshot, 'values' | 'state'> & {
   state: 'idle' | 'loading' | 'ready' | 'migration-required' | 'error'
-  entries: (SessionProjectionMap['subagentCatalog'][number] & { activity: 'running' | 'inactive' })[]
+  entries: (SessionProjectionMap['subagentCatalog'][number] & {
+    activity: 'running' | 'inactive'
+    externalOutcome?: 'completed' | 'stopped'
+  })[]
 }
 type Catalogs = Readonly<Record<SessionId, SubagentCatalogSnapshot>>
 
@@ -49,6 +52,7 @@ interface CatalogRowsProps {
   parentSessionId: SessionId
   currentSessionId: SessionId | undefined
   catalog: SubagentCatalogSnapshot
+  entries?: SubagentCatalogSnapshot['entries']
   catalogs: Catalogs
   summaries: Readonly<Record<SessionId, SessionSummary>>
   expanded: ReadonlySet<SessionId>
@@ -60,10 +64,12 @@ interface CatalogRowsProps {
   closeCatalog: () => void
 }
 
-function treeItems(root: HTMLDivElement | null): HTMLElement[] {
+function catalogItems(root: HTMLDivElement | null): HTMLElement[] {
   return root === null
     ? []
-    : Array.from(root.querySelectorAll<HTMLElement>('[role="treeitem"]:not([aria-disabled="true"])'))
+    : Array.from(root.querySelectorAll<HTMLElement>(
+      '[role="treeitem"]:not([aria-disabled="true"]), [data-subagent-completed-toggle]',
+    ))
 }
 
 /** Compact token count shared in shape with the conversation stats strip. */
@@ -217,22 +223,23 @@ function entryName(entry: SubagentCatalogSnapshot['entries'][number]): string {
   return entry.mode === 'continuable' || entry.mode === 'external' ? entry.name ?? entry.id : entry.id
 }
 
-/** Only a local child's last closed, normally completed turn receives the completed marker. */
+/** A completed marker requires an observed successful outcome. */
 function completedEntry(entry: SubagentCatalogSnapshot['entries'][number], summary: SessionSummary | undefined): boolean {
-  return entry.mode !== 'external' && entry.activity === 'inactive'
-    && summary?.projectionValues?.subagentTiming?.lastTurnCompleted === true
+  return entry.activity === 'inactive' && (entry.mode === 'external'
+    ? entry.externalOutcome === 'completed'
+    : summary?.projectionValues?.subagentTiming?.lastTurnCompleted === true)
 }
 
-/** Count direct catalog members without treating external or other inactive entries as completed. */
+/** Count each direct catalog member by its latest known state. */
 function catalogProgress(entries: SubagentCatalogSnapshot['entries'], summaries: CatalogRowsProps['summaries'], t: TranslateNS<typeof NS>): string {
   let completed = 0
   let active = 0
   let inactive = 0
   let external = 0
   for (const entry of entries) {
-    if (entry.mode === 'external') external++
-    else if (entry.activity === 'running') active++
+    if (entry.activity === 'running') active++
     else if (completedEntry(entry, summaries[entry.id])) completed++
+    else if (entry.mode === 'external' && entry.externalOutcome === undefined) external++
     else inactive++
   }
   return [
@@ -245,11 +252,11 @@ function catalogProgress(entries: SubagentCatalogSnapshot['entries'], summaries:
 
 /** Render one catalog level and recurse only through explicitly expanded rows. */
 function CatalogRows({
-  parentSessionId, currentSessionId, catalog, catalogs, summaries, expanded, level,
+  parentSessionId, currentSessionId, catalog, entries = catalog.entries, catalogs, summaries, expanded, level,
   openChild, openChildAside, refreshProjection, toggleBranch, closeCatalog, t,
 }: CatalogRowsProps & { t: TranslateNS<typeof NS> }) {
   const [now, setNow] = useState(() => Date.now())
-  const running = catalog.entries.some(entry => entry.activity === 'running')
+  const running = entries.some(entry => entry.activity === 'running')
   useEffect(() => {
     if (!running) return
     const timer = setInterval(() => { setNow(Date.now()) }, 1_000)
@@ -278,7 +285,7 @@ function CatalogRows({
           </button>
         </div>
       )}
-      {catalog.entries.map((entry) => {
+      {entries.map((entry) => {
         const external = entry.mode === 'external'
         const childCatalog = catalogs[entry.id]
         const isCurrent = entry.id === currentSessionId
@@ -294,11 +301,13 @@ function CatalogRows({
         const mode = external ? t('mode.external') : entry.mode === 'unknown' ? t('mode.unknown')
           : entry.mode === 'one-shot' ? t('mode.oneShot') : t('mode.continuable')
         const completed = completedEntry(entry, summary)
-        const activity = external ? undefined : entry.activity === 'running'
+        const activity = entry.activity === 'running'
           ? t('activity.running')
           : completed
             ? t('activity.completed')
-            : t('activity.inactive')
+            : entry.externalOutcome === 'stopped'
+              ? t('activity.stopped')
+              : external ? undefined : t('activity.inactive')
         const secondary = [secondaryLabel, mode, activity]
           .filter(value => value !== undefined)
           .join(' · ')
@@ -464,9 +473,37 @@ function CatalogRows({
   )
 }
 
+/** Keep disclosure state local to the open menu. */
+function CompletedCatalogRows(props: CatalogRowsProps & { t: TranslateNS<typeof NS> }) {
+  const [expanded, setExpanded] = useState(false)
+  const treeId = useId()
+  const buttonId = `${treeId}-toggle`
+  return (
+    <>
+      <button
+        type="button"
+        id={buttonId}
+        className={css.completedRunsToggle}
+        data-subagent-completed-toggle
+        aria-expanded={expanded}
+        aria-controls={treeId}
+        onClick={() => { setExpanded(value => !value) }}
+      >
+        <IconChevronRightOutlineRegular aria-hidden />
+        {props.t('section.completedRuns', { count: props.catalog.entries.length })}
+      </button>
+      <div id={treeId} role="tree" aria-labelledby={buttonId} hidden={!expanded}>
+        {expanded && <CatalogRows {...props} />}
+      </div>
+    </>
+  )
+}
+
 interface CatalogDropdownSharedProps extends InjectFace<SubagentCatalogInjected> {
   /** Session whose direct catalog roots the tree. */
   rootSessionId: SessionId
+  /** Session open in the conversation pane, even for an ancestor switcher. */
+  activeSessionId: SessionId
   useSessions: SubagentHeaderLineageProps['useSessions']
   useSessionStatus: SubagentHeaderLineageProps['useSessionStatus']
   t: TranslateNS<typeof NS>
@@ -500,12 +537,13 @@ type CatalogDropdownProps = CatalogDropdownSharedProps & (
 /** One trigger-plus-tree dropdown over the catalog rooted at `rootSessionId`. */
 function CatalogDropdown(props: CatalogDropdownProps) {
   const {
-    rootSessionId, currentSessionId, displayTitle, openTitle, variant,
+    rootSessionId, activeSessionId, currentSessionId, displayTitle, openTitle, variant,
     useSessions, useSessionStatus, openChild, openChildAside, prepareCatalog, t, hasSharedTasks = false,
   } = props
   const ancestorSwitcher = variant === 'switcher' && openTitle !== undefined
   const projections = useSessions(state => state.projectionsBySession)
   const summaries = useSessions(state => state.byId)
+  const externalStatuses = useSessions(state => state.externalSubagentStatuses)
   const statuses = useSessionStatus(value => value)
   const catalogs = useMemo<Catalogs>(() => {
     return Object.fromEntries(Object.entries(projections).map(([id, snapshot]) => {
@@ -516,14 +554,25 @@ function CatalogDropdown(props: CatalogDropdownProps) {
       return [id, {
         state,
         error: snapshot.error,
-        entries: (projected ?? []).map(entry => ({
-          ...entry,
-          activity: (statuses.get(entry.id)?.running ?? summaries[entry.id]?.running) === true
-            ? 'running' as const : 'inactive' as const,
-        })),
+        entries: (projected ?? []).map((entry): SubagentCatalogSnapshot['entries'][number] => {
+          if (entry.mode === 'external') {
+            const status = externalStatuses?.[entry.id]
+            const state = status?.parentSessionId === id ? status.state : undefined
+            return {
+              ...entry,
+              activity: state === 'running' ? 'running' : 'inactive',
+              ...(state === 'completed' || state === 'stopped' ? { externalOutcome: state } : {}),
+            }
+          }
+          return {
+            ...entry,
+            activity: (statuses.get(entry.id)?.running ?? summaries[entry.id]?.running) === true
+              ? 'running' : 'inactive',
+          }
+        }),
       } satisfies SubagentCatalogSnapshot]
     }))
-  }, [projections, summaries, statuses])
+  }, [projections, summaries, statuses, externalStatuses])
   const catalog = catalogs[rootSessionId]
   const prepareLevel = (sessionId: SessionId): void => {
     void prepareCatalog(sessionId).catch((error: unknown) => {
@@ -679,8 +728,26 @@ function CatalogDropdown(props: CatalogDropdownProps) {
 
   if (!visible) return null
 
+  const visibleEntries: SubagentCatalogSnapshot['entries'] = []
+  const completedEntries: SubagentCatalogSnapshot['entries'] = []
+  for (const entry of directChildren) {
+    if ((entry.mode === 'one-shot' || entry.mode === 'external')
+      && entry.activity !== 'running'
+      && entry.id !== activeSessionId && entry.id !== currentSessionId
+      && (entry.mode === 'external' || !catalogs[entry.id]?.entries.length)) {
+      completedEntries.push(entry)
+    } else {
+      visibleEntries.push(entry)
+    }
+  }
+  const rowProps = {
+    parentSessionId: rootSessionId, currentSessionId, catalogs, summaries, expanded, level: 1,
+    openChild, openChildAside, refreshProjection: prepareLevel, toggleBranch,
+    closeCatalog: () => { changeOpen(false) }, t,
+  }
+
   const focusAt = (index: number): void => {
-    const items = treeItems(menuRef.current)
+    const items = catalogItems(menuRef.current)
     if (items.length === 0) return
     items[(index + items.length) % items.length]?.focus()
   }
@@ -688,8 +755,8 @@ function CatalogDropdown(props: CatalogDropdownProps) {
   const navigate = (event: KeyboardEvent<HTMLDivElement>): void => {
     if (event.target instanceof Element
       && event.target !== triggerRef.current && event.target !== menuRef.current
-      && event.target.closest('[role="tree"]') === null) return
-    const items = treeItems(menuRef.current)
+      && event.target.closest('[role="tree"], [data-subagent-completed-toggle]') === null) return
+    const items = catalogItems(menuRef.current)
     const index = items.indexOf(document.activeElement as HTMLElement)
     if (event.key === 'Home') {
       event.preventDefault()
@@ -806,21 +873,17 @@ function CatalogDropdown(props: CatalogDropdownProps) {
             )}
             <div role="tree" aria-label={t('tree.aria')}>
               <CatalogRows
-                parentSessionId={rootSessionId}
-                currentSessionId={currentSessionId}
+                {...rowProps}
                 catalog={presentedCatalog}
-                catalogs={catalogs}
-                summaries={summaries}
-                expanded={expanded}
-                level={1}
-                openChild={openChild}
-                openChildAside={openChildAside}
-                refreshProjection={prepareLevel}
-                toggleBranch={toggleBranch}
-                closeCatalog={() => { changeOpen(false) }}
-                t={t}
+                entries={visibleEntries}
               />
             </div>
+            {completedEntries.length > 0 && (
+              <CompletedCatalogRows
+                {...rowProps}
+                catalog={{ entries: completedEntries, state: 'ready', error: null }}
+              />
+            )}
             {props.renderFooter?.()}
           </div>
         </MenuSurface>
@@ -862,6 +925,7 @@ function RootCatalogAction({
     <CatalogDropdown
       key={sessionId}
       rootSessionId={sessionId}
+      activeSessionId={sessionId}
       variant="count"
       hasSharedTasks={footerAvailable && hasSharedTasks}
       hasBoardContent={footerAvailable && (hasSharedTasks || hasTaskFailure)}
@@ -883,7 +947,7 @@ function RootCatalogAction({
  * @returns A title-and-chevron sibling switcher, or nothing on a root session.
  */
 export function SubagentHeaderLineage({
-  lineageSessionId, displayTitle, openTitle,
+  sessionId, lineageSessionId, displayTitle, openTitle,
   useSessions, useSession, useSessionStatus, openChild, openChildAside, refreshProjection, prepareCatalog, t,
 }: SubagentHeaderLineageProps) {
   const address = useSession(session => session.subagent?.address)
@@ -895,7 +959,9 @@ export function SubagentHeaderLineage({
     const summary = state.byId[lineageSessionId]
     return summary?.origin === 'subagent' ? summary.parentId : undefined
   })
-  const shared = { useSessions, useSessionStatus, openChild, openChildAside, refreshProjection, prepareCatalog, t }
+  const shared = {
+    activeSessionId: sessionId, useSessions, useSessionStatus, openChild, openChildAside, refreshProjection, prepareCatalog, t,
+  }
   // Root sessions carry no breadcrumb; their descendant count lives in the
   // header actions band (SubagentCatalogAction).
   if (parentId === undefined) return null
