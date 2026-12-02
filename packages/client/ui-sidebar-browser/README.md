@@ -40,6 +40,8 @@ The package has no plugin configuration. A Web profile enables the shipped entry
   disabled: false
 ```
 
+Hosts that require a desktop browser can set `globalThis.__DSH_SIDEBAR_BROWSER_NATIVE_ONLY__ = true` before Client plugins activate. The Browser tab and shortcut register only when the page has a desktop browser bridge. Dock hosts can mark floating overlays with `data-dsh-native-browser-occluder` so an overlapping overlay hides a native browser surface behind it.
+
 Client plugins can open a tab through `ctx.sidebarRight.openTab('browser', { params: { url } })`. The optional URL passes the same validation as address-bar input before navigation.
 
 The `browser.new` command opens a separate Browser page in the focused dock pane, replacing a guide and retaining existing content pages. From the conversation or a floating content page, it uses the active dock pane. Desktop defaults to Cmd+T on macOS and Ctrl+T on Windows; Windows and macOS Web use the [shortcut service’s platform defaults](../shortcuts/README.md); Linux Web leaves the command unbound. The guide button uses a blue globe and displays the effective shortcut inline without a duplicate tooltip.

@@ -40,6 +40,8 @@ Browser 在 Web profile 中默认禁用，在 Desktop 中默认启用。Web 用�
   disabled: false
 ```
 
+只使用桌面浏览器的宿主可以在 Client 插件激活前设置 `globalThis.__DSH_SIDEBAR_BROWSER_NATIVE_ONLY__ = true`。只有当前页面具有桌面浏览器桥接时才注册 Browser tab 和快捷键。停靠布局宿主可以用 `data-dsh-native-browser-occluder` 标记浮层，浮层遮挡原生浏览器时会隐藏其原生控件。
+
 Client 插件可以调用 `ctx.sidebarRight.openTab('browser', { params: { url } })` 打开 tab。可选 URL 会在导航前接受与地址栏输入相同的校验。
 
 命令 `browser.new` 在焦点停靠分栏打开独立浏览器页，替换开始页并保留已有内容页。从聊天区或浮动内容页触发时，使用活动停靠分栏。桌面默认键在 macOS 上为 Cmd+T，在 Windows 上为 Ctrl+T；Windows 和 macOS Web 使用[快捷键服务的平台默认值](../shortcuts/README.zh.md)；Linux Web 默认不绑定此命令。开始页按钮使用蓝色地球图标，并在按钮内显示有效快捷键，不额外弹出重复提示。

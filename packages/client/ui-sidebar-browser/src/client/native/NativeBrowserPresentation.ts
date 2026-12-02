@@ -2,7 +2,10 @@
 import type { NativeBrowserBounds, NativeBrowserBridge } from '../../types.ts'
 import type { BrowserPresentation } from '../view/BrowserPresentation.ts'
 
-const overlays = 'dialog[open], [role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], [role="tooltip"], [popover]:popover-open'
+const overlays = [
+  'dialog[open]', '[role="dialog"]', '[role="alertdialog"]', '[role="menu"]', '[role="listbox"]', '[role="tooltip"]',
+  '[popover]:popover-open', '[data-dsh-native-browser-occluder]',
+].join(', ')
 
 function occluded(host: HTMLElement, rect: DOMRect): boolean {
   for (const overlay of document.querySelectorAll(overlays)) {
@@ -66,7 +69,7 @@ export class NativeBrowserPresentation implements BrowserPresentation {
     intersection.observe(host)
     const mutation = new MutationObserver(schedule)
     mutation.observe(document.body, { subtree: true, childList: true, attributes: true,
-      attributeFilter: ['aria-hidden', 'aria-modal', 'class', 'data-browser-hidden', 'hidden', 'open', 'role', 'style'] })
+      attributeFilter: ['aria-hidden', 'aria-modal', 'class', 'data-browser-hidden', 'data-dsh-native-browser-occluder', 'hidden', 'open', 'role', 'style'] })
     const events = ['resize', 'scroll', 'toggle', 'transitionend', 'animationend'] as const
     for (const event of events) window.addEventListener(event, schedule, true)
     const visibility = (): void => {

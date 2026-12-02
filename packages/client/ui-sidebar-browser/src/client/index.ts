@@ -42,6 +42,15 @@ export const inject = ['slots', 'locale', 'sidebarRight', 'sidebarRightTabs']
 
 /** Register the Browser type, localized guide entry, body, and title. */
 export function apply(ctx: Context): void {
+  const globals = globalThis as typeof globalThis & {
+    __DSH_SIDEBAR_BROWSER_NATIVE_ONLY__?: boolean
+    dshDesktop?: { readonly protocolVersion: number; readonly browser?: DesktopBrowserBridge; readonly nativeBrowser?: NativeBrowserBridge }
+  }
+  const carrier = globals.dshDesktop
+  const desktop = carrier?.protocolVersion === 1 ? carrier.browser : undefined
+  const native = carrier?.protocolVersion === 1 ? carrier.nativeBrowser : undefined
+  if (globals.__DSH_SIDEBAR_BROWSER_NATIVE_ONLY__ === true && native === undefined && desktop === undefined) return
+
   const namespace = 'sidebarBrowser'
   const t = ctx.locale.bind(namespace)
   ctx.inject(['shortcuts'], (ctx) => {
@@ -67,11 +76,6 @@ export function apply(ctx: Context): void {
   })
   const store = createBrowserStore()
   const openTabs = ctx.sidebarRight.openTabs
-  const carrier = (globalThis as typeof globalThis & {
-    dshDesktop?: { readonly protocolVersion: number; readonly browser?: DesktopBrowserBridge; readonly nativeBrowser?: NativeBrowserBridge }
-  }).dshDesktop
-  const desktop = carrier?.protocolVersion === 1 ? carrier.browser : undefined
-  const native = carrier?.protocolVersion === 1 ? carrier.nativeBrowser : undefined
   ctx.effect(() => ctx.locale.register(namespace, { zh, en, ja, es, fr, de, ru, pt }), 'ui-sidebar-browser.copy')
   ctx.effect(() => ctx.sidebarRightTabs.register({ ...browserDefinition(t), keepMounted: native !== undefined || desktop !== undefined }), 'ui-sidebar-browser.type')
   const installFrames = (scope: Context, factory: (sessionId: BrowserBodyProps['sessionId']) => BrowserPageFactory): void => {

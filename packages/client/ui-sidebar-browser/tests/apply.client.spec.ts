@@ -70,6 +70,14 @@ async function boot(platform: ShortcutPlatform = 'macos', runtime: 'desktop' | '
 }
 
 describe('ui-sidebar-browser apply', () => {
+  it('registers no Browser tab or shortcut in a Web page when the host requires a desktop surface', async () => {
+    vi.stubGlobal('__DSH_SIDEBAR_BROWSER_NATIVE_ONLY__', true)
+    const h = await boot('windows', 'web')
+    expect(h.tabs.get(BROWSER_KIND)).toBeUndefined()
+    expect(h.registered).toHaveLength(0)
+    expect(h.registry.catalog.getSnapshot()).toHaveLength(0)
+  })
+
   it('uses the host surface, isolates tab events, and hides it without disposing the page on unmount', async () => {
     class Observer {
       observe(): void {}
@@ -81,6 +89,7 @@ describe('ui-sidebar-browser apply', () => {
     const send = vi.fn<(command: NativeBrowserCommand) => void>()
     const unsubscribe = vi.fn()
     let receive: ((event: NativeBrowserState) => void) | undefined
+    vi.stubGlobal('__DSH_SIDEBAR_BROWSER_NATIVE_ONLY__', true)
     vi.stubGlobal('dshDesktop', { protocolVersion: 1, nativeBrowser: {
       send, subscribe: (callback: typeof receive) => { receive = callback; return unsubscribe },
     } })
@@ -132,6 +141,22 @@ describe('ui-sidebar-browser apply', () => {
         await vi.waitFor(() => { expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ action: 'layout', visible: false })) })
       } finally { modal.remove() }
       await vi.waitFor(() => { expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ action: 'layout', visible: true })) })
+      const overlay = document.createElement('div')
+      overlay.dataset.dshNativeBrowserOccluder = ''
+      overlay.checkVisibility = () => true
+      overlay.getBoundingClientRect = () => new DOMRect(130, 50, 140, 100)
+      const originalHitTest = document.elementsFromPoint
+      try {
+        document.elementsFromPoint = () => [overlay, host]
+        document.body.append(overlay)
+        await vi.waitFor(() => { expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ action: 'layout', visible: false })) })
+        document.elementsFromPoint = () => [host, overlay]
+        overlay.style.zIndex = '-1'
+        await vi.waitFor(() => { expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ action: 'layout', visible: true })) })
+      } finally {
+        overlay.remove()
+        document.elementsFromPoint = originalHitTest
+      }
       host.dispatchEvent(new Event('dragstart', { bubbles: true }))
       expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ action: 'layout', visible: false }))
       host.dispatchEvent(new Event('dragend', { bubbles: true }))
