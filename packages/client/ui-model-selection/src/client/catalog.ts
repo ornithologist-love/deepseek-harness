@@ -4,6 +4,13 @@ import type { Context as ClientContext } from '@deepseek-ai/cordis'
 import type { ModelCatalog, ModelSelection, ModelProviderGroup } from '@deepseek-ai/dsh-api-remotes/client'
 import { createSnapshotStore, type SnapshotStore } from '@deepseek-ai/dsh-client-store'
 
+declare module '@deepseek-ai/cordis' {
+  interface Events {
+    /** Apply a viewer-specific presentation to the shared Host catalog. */
+    'model/catalog-view'(catalog: ModelCatalog, next: () => Promise<ModelCatalog>): Promise<ModelCatalog>
+  }
+}
+
 /** Observable lifecycle of the shared model catalog. */
 export interface ModelCatalogState {
   value: ModelCatalog | null
@@ -53,19 +60,20 @@ export class ModelCatalogDirectory {
       draft.status = 'loading'
       draft.error = null
     })
-    const operation = this.ctx.remote.session.modelCatalog().then((response) => {
+    const operation = this.ctx.remote.session.modelCatalog().then(async (response) => {
       if (!response.ok) {
         throw new Error(`${response.error.code}: ${response.error.message}`)
       }
+      const catalog = await this.ctx.waterfall('model/catalog-view', response.value, () => Promise.resolve(response.value))
       if (generation === this.generation) {
-        for (const group of response.value.groups) {
+        for (const group of catalog.groups) {
           for (const model of group.models) {
             this.reasoning.set(JSON.stringify([group.id, model.id]), model.reasoning)
           }
         }
-        this.store.set({ value: response.value, status: 'ready', error: null })
+        this.store.set({ value: catalog, status: 'ready', error: null })
       }
-      return response.value
+      return catalog
     }).catch((error: unknown) => {
       if (generation === this.generation) {
         this.store.update((draft) => {

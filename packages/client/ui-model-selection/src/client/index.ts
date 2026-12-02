@@ -58,6 +58,8 @@ function optionsOf(directory: ModelDirectoryState, t: TranslateNS<'model'>): Sel
         id: rowId(group.id, model.id),
         label: model.name,
         group: { name: group.id, label: name },
+        ...(typeof model.metadata?.disabledReason === 'string' ? { disabledReason: model.metadata.disabledReason } : {}),
+        ...(typeof model.metadata?.accessBadge === 'string' ? { badge: model.metadata.accessBadge } : {}),
         ...(directory.current !== null
           && directory.current.provider === group.id
           && directory.current.model === model.id
@@ -86,6 +88,7 @@ function selectionOf(state: ModelDirectoryState, id: string): ModelSelection | u
   for (const group of state.groups) {
     for (const model of group.models) {
       if (rowId(group.id, model.id) !== id) continue
+      if (typeof model.metadata?.disabledReason === 'string') return undefined
       const sameRoute = state.current?.provider === group.id && state.current.model === model.id
       const reasoningEffort = sameRoute
         ? state.current?.reasoningEffort ?? model.reasoning?.defaultEffort

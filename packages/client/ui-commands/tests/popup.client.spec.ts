@@ -88,6 +88,19 @@ describe('filterOptions', () => {
 })
 
 describe('open and options load', () => {
+  // Anchor: packages/client/ui-commands/README.md
+  it('keeps a disabled row visible without invoking the selection handler', async () => {
+    const onSelect = vi.fn()
+    const denied = { id: 'unavailable', label: 'Unavailable fixture', disabledReason: 'Unavailable' }
+    const available = { id: 'available', label: 'Available fixture' }
+    const { popup } = await readyPopup({ options: async () => [denied, available], onSelect })
+    expect(popup.state.getSnapshot().options).toContainEqual(denied)
+    await popup.select(0)
+    expect(onSelect).not.toHaveBeenCalled()
+    await popup.select(1)
+    expect(onSelect).toHaveBeenCalledOnce()
+    expect(onSelect).toHaveBeenCalledWith(available, CTX_A)
+  })
   it('publishes pending immediately, ready when options land', async () => {
     const popup = new PopupSelectController<Ctx>(makeDeps())
     let release!: (options: readonly SelectOption[]) => void

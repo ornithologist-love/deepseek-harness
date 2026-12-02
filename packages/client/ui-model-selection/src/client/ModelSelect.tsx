@@ -384,6 +384,8 @@ export function ModelSelect(
   }
 
   const choose = (selection: ModelSelection): void => {
+    const choice = choices.find(row => row.selection.provider === selection.provider && row.selection.model === selection.model)
+    if (typeof choice?.model.metadata?.disabledReason === 'string') return
     if (state.current?.provider === selection.provider && state.current.model === selection.model) {
       closeAfterSelection()
       return
@@ -392,7 +394,7 @@ export function ModelSelect(
   }
 
   const chooseEffort = (effort: string | undefined): void => {
-    if (state.current === null) return
+    if (state.current === null || typeof currentChoice?.model.metadata?.disabledReason === 'string') return
     if (effectiveEffort === effort) {
       closeAfterSelection()
       return
@@ -607,12 +609,14 @@ export function ModelSelect(
                       {group.models.map((model) => {
                         const index = modelIndex++
                         const selected = state.current?.provider === group.id && state.current.model === model.id
+                        const reason = typeof model.metadata?.disabledReason === 'string' ? model.metadata.disabledReason : undefined
                         return (
                           <button
                             ref={itemRef()}
                             type="button"
                             role="menuitemradio"
                             aria-checked={selected}
+                            aria-disabled={reason === undefined ? undefined : true}
                             id={`${id}-model-${index}`}
                             tabIndex={showSearch ? -1 : 0}
                             onFocus={() => { setHighlightedIndex(index) }}
@@ -625,9 +629,9 @@ export function ModelSelect(
                               else itemRefs.current[index]?.focus()
                             }}
                             key={model.id}
-                            title={model.name}
+                            title={reason ?? model.name}
                             disabled={busy}
-                            onClick={() => { choose({ provider: group.id, model: model.id }) }}
+                            onClick={reason === undefined ? () => { choose({ provider: group.id, model: model.id }) } : undefined}
                           >
                             {renderSlot('conversation.input.model.icon', { provider: group.provider, model, placement: 'option' })}
                             <span className={css.optionCopy}>

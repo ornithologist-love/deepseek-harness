@@ -33,6 +33,8 @@ export interface SelectOption {
   /** Optional short marker rendered as a superscript beside the label. */
   readonly badge?: string
   readonly detail?: string
+  /** A visible option that cannot be selected, with the reason shown on hover. */
+  readonly disabledReason?: string
   /** Equal group names share a sticky heading; groups retain first-occurrence order. */
   readonly group?: SelectOptionGroup
   /**

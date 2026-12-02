@@ -292,6 +292,7 @@
   background: transparent;
 }
 
+.option[aria-disabled="true"],
 .option:disabled {
   color: var(--dsw-alias-label-dimmed);
   cursor: default;
